@@ -649,24 +649,9 @@ private fun shortCategoryTitle(category: WebsiteCategory): String = when (catego
                             checked = pauseOn,
                             onCheckedChange = { next -> if (!locked || next) onTogglePause(next) },
                             index = 0,
-                            count = 3,
+                            count = 2,
                             glyph = Symbols.timer,
                             modifier = Modifier.testTag("feed-toggle-pause"),
-                        )
-                    }
-                    item(key = "opt-pause-preview") {
-                        NavSummaryRow(
-                            title = "Preview pause screen",
-                            valueText = "5s",
-                            index = 1,
-                            count = 3,
-                            glyph = Symbols.sun,
-                            onClick = {
-                                val sample = installedRows.firstOrNull()?.first?.let { it.packageName to it.label }
-                                    ?: (packageName to "Instagram")
-                                startActivity(FeedPauseActivity.intent(this@FeedsActivity, sample.first, sample.second, preview = true))
-                            },
-                            modifier = Modifier.testTag("feed-preview-pause"),
                         )
                     }
                     item(key = "opt-strict") {
@@ -678,8 +663,8 @@ private fun shortCategoryTitle(category: WebsiteCategory): String = when (catego
                                 FeedSwitches.toggleStrict(this@FeedsActivity)
                                 this@FeedsActivity.tick++
                             },
-                            index = 2,
-                            count = 3,
+                            index = 1,
+                            count = 2,
                             glyph = Symbols.lock,
                             modifier = Modifier.testTag("block-toggle-strict"),
                         )
