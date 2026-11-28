@@ -18,9 +18,12 @@ import androidx.compose.ui.zIndex
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.WindowInsets
@@ -319,11 +322,48 @@ private fun wiggle(on: Boolean, seed: Int): Float {
     return a
 }
 
+/** True when Android allows uninstalling [pkg] (user-installed or updated system app, never Honeycomb itself). */
+internal fun canUninstallApp(ctx: android.content.Context, pkg: String): Boolean {
+    if (pkg.isEmpty() || pkg == ctx.packageName) return false
+    return runCatching {
+        val ai = ctx.packageManager.getApplicationInfo(pkg, 0)
+        val isSystem = (ai.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0
+        val isUpdatedSystem = (ai.flags and android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+        !isSystem || isUpdatedSystem
+    }.getOrDefault(false)
+}
+
+/** Opens Android's native system Uninstall dialog for [pkg]. */
+internal fun uninstallApp(ctx: android.content.Context, pkg: String) {
+    if (pkg.isEmpty() || pkg == ctx.packageName) return
+    runCatching {
+        ctx.startActivity(
+            android.content.Intent(
+                android.content.Intent.ACTION_DELETE,
+                android.net.Uri.fromParts("package", pkg, null),
+            ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }
+}
+
+/** Opens Android's App Info page for [pkg]. */
+internal fun openAppInfo(ctx: android.content.Context, pkg: String) {
+    if (pkg.isEmpty()) return
+    runCatching {
+        ctx.startActivity(
+            android.content.Intent(
+                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                android.net.Uri.fromParts("package", pkg, null),
+            ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }
+}
+
 /**
  * The dynamic grid: seven apps over the blurred face, the most used in the centre and the rest outward (AppOrder.favourites).
  * Slots the owner pinned stay where they were put. All apps is a swipe left or up away, and an "All apps" accessibility action
  * on the cluster for screen readers.
- * Press and hold an app to edit: drag it onto another slot to swap them, or tap it to pick its replacement from the list.
+ * Press and hold an app for Quick Actions, keep holding to enter Apple jiggle mode (with delete badges), or drag to rearrange.
  */
 @Composable
 fun FavouritesScreen(
@@ -341,6 +381,7 @@ fun FavouritesScreen(
     onFace: () -> Unit,
     onOpen: (ComponentName, android.graphics.Rect?) -> Unit,
 ) {
+    val ctx = LocalContext.current
     val byKey = remember(apps) { apps.associateBy { it.component.flattenToString() } }
     val view = androidx.compose.ui.platform.LocalView.current
     val density = LocalDensity.current
@@ -351,12 +392,14 @@ fun FavouritesScreen(
     var heldKey by remember { mutableStateOf<String?>(null) }
     var draggedKey by remember { mutableStateOf<String?>(null) }
     var dragCenterPx by remember { mutableStateOf(Offset.Zero) }
+    var dragTiltTarget by remember { mutableFloatStateOf(0f) }
     var previewPins by remember { mutableStateOf<List<String>?>(null) }
     var hoverTargetSlot by remember { mutableIntStateOf(-1) }
     var hoverSinceMs by remember { mutableLongStateOf(0L) }
     var lastSwapMs by remember { mutableLongStateOf(0L) }
     var lastSwapSlot by remember { mutableIntStateOf(-1) }
     var menuSlot by remember { mutableStateOf<Pair<Int, App>?>(null) }
+    var removeSlot by remember { mutableStateOf<Pair<Int, App>?>(null) }
 
     val windowBounds = remember { androidx.compose.runtime.mutableStateMapOf<String, android.graphics.Rect>() }
 
@@ -378,15 +421,21 @@ fun FavouritesScreen(
     }
 
     fun slotTopLeftPx(slot: Int): Offset {
-        val (x, y, d) = favouriteSlots[slot]
-        val left = if (x > FRAME_W / 2) FRAME_W.dp.value * px - d * px - (FRAME_W - x - d) * px else x * px
-        return Offset(left, y * px)
+        val (x, y, _) = favouriteSlots[slot]
+        return Offset(x * px, y * px)
     }
 
     fun slotCenterPx(slot: Int): Offset {
         val (_, _, d) = favouriteSlots[slot]
         val tl = slotTopLeftPx(slot)
         return Offset(tl.x + d * px / 2f, tl.y + d * px / 2f)
+    }
+
+    fun hitTestBadge(localPos: Offset, slot: Int): Boolean {
+        val tl = slotTopLeftPx(slot)
+        val bx = tl.x + 8f * px
+        val by = tl.y + 8f * px
+        return hypot(localPos.x - bx, localPos.y - by) <= 22f * px
     }
 
     fun hitTestSlot(localPos: Offset): Int {
@@ -460,14 +509,18 @@ fun FavouritesScreen(
 
     val visualJiggle = editing || draggedKey != null
 
-    androidx.activity.compose.BackHandler(enabled = menuSlot != null) { menuSlot = null }
+    androidx.activity.compose.BackHandler(enabled = menuSlot != null || removeSlot != null) {
+        menuSlot = null
+        removeSlot = null
+    }
     Backdrop(Modifier.testTag("favourites").semantics {
         customActions = listOf(CustomAccessibilityAction("All apps") { onAllApps(); true })
     }) {
         BlurredFace(opacity = 0.98f)
-        Box(Modifier.fillMaxSize().pointerInput(editing, menuSlot) {
+        Box(Modifier.fillMaxSize().pointerInput(editing, menuSlot, removeSlot) {
             detectTapGestures {
                 when {
+                    removeSlot != null -> removeSlot = null
                     menuSlot != null -> menuSlot = null
                     editing -> onEditing(false)
                     else -> onFace()
@@ -482,6 +535,8 @@ fun FavouritesScreen(
                         val down = awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
                         val hitSlot = hitTestSlot(down.position)
                         if (hitSlot < 0) return@awaitEachGesture
+                        // In jiggle mode, let taps on the top-left minus badge pass cleanly to JiggleDeleteBadge
+                        if (curEditing && hitTestBadge(down.position, hitSlot)) return@awaitEachGesture
                         val hitKey = curPins.getOrNull(hitSlot) ?: return@awaitEachGesture
                         val grabOffset = down.position - slotCenterPx(hitSlot)
                         val slop = viewConfiguration.touchSlop
@@ -506,25 +561,30 @@ fun FavouritesScreen(
                                     }
                                     val delta = ch.positionChange()
                                     total += delta
-                                    if (!started && hypot(total.x, total.y) > slop * 0.4f) {
+                                    if (!started && hypot(total.x, total.y) > slop * 0.35f) {
                                         started = true
                                         DragOwners.activeDrag = true
                                         pressedKey = null
                                         previewPins = curPins
                                         draggedKey = hitKey
                                         dragCenterPx = ch.position - grabOffset
+                                        dragTiltTarget = 0f
                                         view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
                                         ch.consume()
                                     } else if (started) {
                                         ch.consume()
                                         dragCenterPx = ch.position - grabOffset
+                                        dragTiltTarget = (delta.x / (14f * px)).coerceIn(-1f, 1f) * 6.5f
                                         evaluateFavouriteSwap(hitKey, dragCenterPx)
                                     }
                                 }
                                 return@awaitEachGesture
                             }
 
-                            // Normal mode: crisp 2-stage Haptic Touch
+                            // Normal mode: authentic Apple 3-stage Haptic Touch
+                            //  - Lift < 260ms: instant tap launch
+                            //  - 260ms hold: tactile pop + lift; move right away to drag-rearrange OR lift for Quick Actions
+                            //  - Hold still past 680ms: bursts directly into live Apple Jiggle Mode with delete badges!
                             pressedKey = hitKey
                             var cancelled = false
                             var liftedEarly = false
@@ -555,8 +615,25 @@ fun FavouritesScreen(
 
                             var dragAccum = Offset.Zero
                             var startedDrag = false
+                            var enteredJiggle = false
+                            val popTimeMs = android.os.SystemClock.uptimeMillis()
                             while (true) {
-                                val ev = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                val ev = if (!startedDrag && !enteredJiggle) {
+                                    val remaining = (420L - (android.os.SystemClock.uptimeMillis() - popTimeMs)).coerceAtLeast(1L)
+                                    withTimeoutOrNull(remaining) {
+                                        awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                    }
+                                } else {
+                                    awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                }
+                                if (ev == null) {
+                                    // Kept holding still past 680ms -> enter live Apple Jiggle Mode right under thumb!
+                                    enteredJiggle = true
+                                    heldKey = null
+                                    curOnEditing(true)
+                                    view.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM)
+                                    continue
+                                }
                                 val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
                                 if (!ch.pressed) {
                                     ch.consume()
@@ -564,7 +641,7 @@ fun FavouritesScreen(
                                         evaluateFavouriteSwap(hitKey, dragCenterPx, forceImmediate = true)
                                         commitPreviewPins()
                                         view.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM)
-                                    } else {
+                                    } else if (!enteredJiggle) {
                                         heldKey = null
                                         val curSlot = curPins.indexOf(hitKey)
                                         val app = curByKey[hitKey]
@@ -575,15 +652,17 @@ fun FavouritesScreen(
                                 val delta = ch.positionChange()
                                 ch.consume()
                                 dragAccum += delta
-                                if (!startedDrag && hypot(dragAccum.x, dragAccum.y) > slop * 0.75f) {
+                                if (!startedDrag && hypot(dragAccum.x, dragAccum.y) > slop * 0.65f) {
                                     startedDrag = true
                                     heldKey = null
                                     previewPins = curPins
                                     draggedKey = hitKey
                                     dragCenterPx = ch.position - grabOffset
+                                    dragTiltTarget = (delta.x / (14f * px)).coerceIn(-1f, 1f) * 6.5f
                                     view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                                 } else if (startedDrag) {
                                     dragCenterPx = ch.position - grabOffset
+                                    dragTiltTarget = (delta.x / (14f * px)).coerceIn(-1f, 1f) * 6.5f
                                     evaluateFavouriteSwap(hitKey, dragCenterPx)
                                 }
                             }
@@ -591,6 +670,7 @@ fun FavouritesScreen(
                             DragOwners.activeDrag = false
                             pressedKey = null
                             heldKey = null
+                            dragTiltTarget = 0f
                             previewPins = null
                             if (draggedKey == hitKey) draggedKey = null
                             hoverTargetSlot = -1
@@ -618,55 +698,85 @@ fun FavouritesScreen(
                         )
                         val scale by animateFloatAsState(
                             targetValue = when {
-                                isDragged -> 1.16f
-                                isHeld -> 1.10f
-                                isPressed -> 0.92f
+                                isDragged -> 1.18f
+                                isHeld -> 1.12f
+                                isPressed -> 0.91f
                                 else -> 1f
                             },
                             animationSpec = PICKUP_SCALE_SPRING,
                             label = "fav-scale",
                         )
-                        val lastDragPos = remember(appKey) { mutableStateOf<Offset?>(null) }
-                        if (isDragged) lastDragPos.value = dragCenterPx
-                        // Zero per-frame coroutine launches while dragging; spring smoothly only when displaced or released!
-                        LaunchedEffect(isDragged, targetCenter) {
-                            if (!isDragged) {
-                                lastDragPos.value?.let { releasePos ->
-                                    animCenter.snapTo(releasePos)
-                                    lastDragPos.value = null
-                                }
+                        val dragTilt by animateFloatAsState(
+                            targetValue = if (isDragged) dragTiltTarget else 0f,
+                            animationSpec = spring(dampingRatio = 0.72f, stiffness = 360f),
+                            label = "fav-drag-tilt",
+                        )
+                        // Snap animCenter synchronously while dragging so release starts from the EXACT finger position (zero 1-frame jump!)
+                        LaunchedEffect(isDragged, dragCenterPx, targetCenter) {
+                            if (isDragged) {
+                                animCenter.snapTo(dragCenterPx)
+                            } else {
                                 animCenter.animateTo(targetCenter, DROP_SETTLE_SPRING)
                             }
                         }
-                        val jiggleRot = rememberGentleJiggle(editing && !isDragged, appKey.hashCode())
+                        val jiggle = rememberJiggleTransform(visualJiggle && !isDragged && !isHeld, appKey.hashCode())
+                        val showBadge = editing && !isDragged && !isHeld
+                        val badgeScale by animateFloatAsState(
+                            targetValue = if (showBadge) 1f else 0f,
+                            animationSpec = Motion.snappy.spec(),
+                            label = "fav-badge-scale",
+                        )
                         val drawCenter = if (isDragged) dragCenterPx else animCenter.value
                         val drawTopLeftX = drawCenter.x - animD * px / 2f
                         val drawTopLeftY = drawCenter.y - animD * px / 2f
-                        AppDisc(
-                            app.icon,
-                            animD,
+                        Box(
                             Modifier
                                 .zIndex(if (isDragged) 20f else if (isHeld) 10f else 1f)
                                 .offset { IntOffset(drawTopLeftX.roundToInt(), drawTopLeftY.roundToInt()) }
+                                .size(animD.dp)
                                 .graphicsLayer {
-                                    rotationZ = jiggleRot
+                                    rotationZ = if (isDragged) dragTilt else jiggle.rotationZ
+                                    translationX = if (isDragged) 0f else jiggle.offsetX * px
+                                    translationY = if (isDragged) 0f else jiggle.offsetY * px
                                     scaleX = scale
                                     scaleY = scale
-                                }
-                                .onGloballyPositioned { c ->
-                                    val r = c.boundsInWindow()
-                                    windowBounds[appKey] = android.graphics.Rect(
-                                        r.left.toInt(), r.top.toInt(), r.right.toInt(), r.bottom.toInt(),
-                                    )
-                                }
-                                .testTag("pin-$i")
-                                .semantics { contentDescription = app.label },
-                        )
+                                },
+                        ) {
+                            AppDisc(
+                                app.icon,
+                                animD,
+                                Modifier
+                                    .then(if (isDragged) Modifier.shadow(16.dp, CircleShape, clip = false) else Modifier)
+                                    .onGloballyPositioned { c ->
+                                        val r = c.boundsInWindow()
+                                        windowBounds[appKey] = android.graphics.Rect(
+                                            r.left.toInt(), r.top.toInt(), r.right.toInt(), r.bottom.toInt(),
+                                        )
+                                    }
+                                    .testTag("pin-$i")
+                                    .semantics { contentDescription = app.label },
+                            )
+                            if (badgeScale > 0.01f) {
+                                JiggleDeleteBadge(
+                                    contentDescription = "Remove ${app.label}",
+                                    onClick = { removeSlot = i to app },
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .offset(x = (-4).dp, y = (-4).dp)
+                                        .graphicsLayer {
+                                            scaleX = badgeScale
+                                            scaleY = badgeScale
+                                            alpha = badgeScale
+                                        }
+                                        .testTag("fav-delete-$i"),
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
-        if (editing && menuSlot == null) {
+        if (editing && menuSlot == null && removeSlot == null) {
             CapsuleButton(
                 text = "Done",
                 onClick = {
@@ -683,7 +793,7 @@ fun FavouritesScreen(
                 filled = true,
             )
         }
-        if (!visualJiggle && menuSlot == null) {
+        if (!visualJiggle && menuSlot == null && removeSlot == null) {
             CapsuleButton(
                 text = "All Apps",
                 onClick = onAllApps,
@@ -697,9 +807,31 @@ fun FavouritesScreen(
                 minWidth = ButtonSize.minWidePillWidth,
             )
         }
+        removeSlot?.let { (slot, app) ->
+            val key = app.component.flattenToString()
+            val uninstallable = canUninstallApp(ctx, app.component.packageName)
+            val actions = buildList {
+                add(MenuAction("Remove from Hub", Symbols.remove, "menu-remove-hub") {
+                    removeSlot = null; onDontRecommend(slot, key)
+                })
+                if (uninstallable) {
+                    add(MenuAction("Uninstall app", Symbols.delete, "menu-uninstall-hub", destructive = true) {
+                        removeSlot = null; onEditing(false); uninstallApp(ctx, app.component.packageName)
+                    })
+                }
+            }
+            ActionMenuSheet(
+                title = app.label,
+                icon = app.icon,
+                actions = actions,
+                onDismiss = { removeSlot = null },
+                modifier = Modifier.testTag("favourite-remove-menu"),
+            )
+        }
         menuSlot?.let { (slot, app) ->
             val key = app.component.flattenToString()
             val isPinned = savedPins.getOrNull(slot).orEmpty().isNotEmpty()
+            val uninstallable = canUninstallApp(ctx, app.component.packageName)
             val actions = buildList {
                 if (slot != 0) {
                     add(MenuAction("Move to centre", Symbols.arrowUp, "menu-move-centre") {
@@ -717,9 +849,17 @@ fun FavouritesScreen(
                         menuSlot = null; onEditing(false); onUnpin(slot)
                     })
                 }
+                add(MenuAction("App info", Symbols.settings, "menu-app-info") {
+                    menuSlot = null; onEditing(false); openAppInfo(ctx, app.component.packageName)
+                })
                 add(MenuAction("Don't recommend", Symbols.close, "menu-dont-recommend", destructive = true) {
                     menuSlot = null; onEditing(false); onDontRecommend(slot, key)
                 })
+                if (uninstallable) {
+                    add(MenuAction("Uninstall", Symbols.delete, "menu-uninstall", destructive = true) {
+                        menuSlot = null; onEditing(false); uninstallApp(ctx, app.component.packageName)
+                    })
+                }
             }
             ActionMenuSheet(
                 title = app.label,
@@ -878,7 +1018,10 @@ fun AppListScreen(
     searchFocusKey: Int = 0,
     onSearchFocused: () -> Unit = {},
 ) {
+    val ctx = LocalContext.current
+    val view = androidx.compose.ui.platform.LocalView.current
     val sortedApps = remember(apps) { alphabeticalApps(apps) }
+    var menuApp by remember { mutableStateOf<App?>(null) }
     // Preserve the viewport if Android reclaims Home behind an app. A fresh list still starts at its top.
     val state = androidx.compose.runtime.saveable.rememberSaveable(saver = androidx.compose.runtime.saveable.listSaver(
         save = { s: androidx.compose.foundation.lazy.LazyListState ->
@@ -914,7 +1057,8 @@ fun AppListScreen(
     LaunchedEffect(searchFocusKey) { if (searchFocusKey > 0) state.scrollToItem(0) }
     val switchButton = onGridView != null && pickFor == null
     val showScrubber = trimmed.isEmpty() && visible.size >= 6
-    androidx.activity.compose.BackHandler(enabled = query.isNotEmpty()) { query = "" }
+    androidx.activity.compose.BackHandler(enabled = menuApp != null) { menuApp = null }
+    androidx.activity.compose.BackHandler(enabled = menuApp == null && query.isNotEmpty()) { query = "" }
     Backdrop(Modifier.testTag("app-list")) {
         Box(Modifier.fillMaxSize()) {
             LazyColumn(
@@ -951,12 +1095,18 @@ fun AppListScreen(
                 itemsIndexed(visible, key = { _, a -> a.component.flattenToString() }) { _, app ->
                     val key = app.component.flattenToString()
                     var bounds by remember { mutableStateOf(android.graphics.Rect()) }
+                    val interaction = remember { MutableInteractionSource() }
+                    val pressed by interaction.collectIsPressedAsState()
                     androidx.compose.foundation.layout.Row(
                         Modifier
                             .fillMaxWidth()
                             .height(LIST_ROW.dp)
                             .clip(rounded(NativeShapes.large))
-                            .tactileClickable(
+                            .fluidPress(interaction, pressedScale = 0.97f)
+                            .then(if (pressed) Modifier.background(HoneycombColors.pressed) else Modifier)
+                            .combinedClickable(
+                                interactionSource = interaction,
+                                indication = null,
                                 onClick = {
                                     if (pickFor != null) {
                                         query = ""
@@ -966,7 +1116,12 @@ fun AppListScreen(
                                         onOpen(app.component, bounds)
                                     }
                                 },
-                                pressedScale = 0.97f,
+                                onLongClick = if (pickFor == null) {
+                                    {
+                                        view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                                        menuApp = app
+                                    }
+                                } else null,
                             )
                             .testTag("row-$key")
                             .semantics { contentDescription = app.label }
@@ -1038,6 +1193,26 @@ fun AppListScreen(
                         .testTag("app-list-scrubber"),
                 )
             }
+        }
+        menuApp?.let { app ->
+            val uninstallable = canUninstallApp(ctx, app.component.packageName)
+            val actions = buildList {
+                add(MenuAction("App info", Symbols.settings, "menu-app-info") {
+                    menuApp = null; openAppInfo(ctx, app.component.packageName)
+                })
+                if (uninstallable) {
+                    add(MenuAction("Uninstall", Symbols.delete, "menu-uninstall", destructive = true) {
+                        menuApp = null; uninstallApp(ctx, app.component.packageName)
+                    })
+                }
+            }
+            ActionMenuSheet(
+                title = app.label,
+                icon = app.icon,
+                actions = actions,
+                onDismiss = { menuApp = null },
+                modifier = Modifier.testTag("list-app-menu"),
+            )
         }
     }
 }
@@ -1122,6 +1297,8 @@ fun AppGridScreen(
                 onMove = onMove,
                 editing = editing,
                 onEditing = onEditing,
+                canDelete = { i -> shown.getOrNull(i)?.let { canUninstallApp(ctx, it.component.packageName) } == true },
+                onDelete = { i -> shown.getOrNull(i)?.let { uninstallApp(ctx, it.component.packageName) } },
                 header = searchHeader,
                 headerScrollKey = searchFocusKey,
                 onPullToSearch = { pullSearchKey++ },
@@ -1178,6 +1355,7 @@ fun AppGridScreen(
         menuApp?.let { app ->
             val key = app.component.flattenToString()
             val isHidden = key in hidden
+            val uninstallable = canUninstallApp(ctx, app.component.packageName)
             val actions = buildList {
                 add(MenuAction("Move to top", Symbols.arrowUp, "menu-move-top") {
                     menuApp = null; onEditing(false); onMoveToTop(key)
@@ -1185,16 +1363,8 @@ fun AppGridScreen(
                 add(MenuAction(if (editing) "Done rearranging" else "Rearrange grid", Symbols.apps, "menu-rearrange-grid") {
                     menuApp = null; onEditing(!editing)
                 })
-                add(MenuAction("App info", Symbols.list, "menu-app-info") {
-                    menuApp = null; onEditing(false)
-                    runCatching {
-                        ctx.startActivity(
-                            android.content.Intent(
-                                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                android.net.Uri.fromParts("package", app.component.packageName, null),
-                            ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
-                        )
-                    }
+                add(MenuAction("App info", Symbols.settings, "menu-app-info") {
+                    menuApp = null; onEditing(false); openAppInfo(ctx, app.component.packageName)
                 })
                 if (isHidden) {
                     add(MenuAction("Recommend again", Symbols.back, "menu-recommend") {
@@ -1203,6 +1373,11 @@ fun AppGridScreen(
                 } else {
                     add(MenuAction("Don't recommend", Symbols.close, "menu-dont-recommend", destructive = true) {
                         menuApp = null; onDontRecommend(key)
+                    })
+                }
+                if (uninstallable) {
+                    add(MenuAction("Uninstall", Symbols.delete, "menu-uninstall", destructive = true) {
+                        menuApp = null; onEditing(false); uninstallApp(ctx, app.component.packageName)
                     })
                 }
             }

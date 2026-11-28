@@ -178,10 +178,16 @@ object Motion {
         return state.value
     }
 
-    /** Edit mode's jiggle: each icon rocks on its own period (140, 155 or 170 ms) so neighbours never move in step. */
-    fun <T> jiggle(seed: Int): TweenSpec<T> = tween(JIGGLE_MS + kotlin.math.abs(seed) % 3 * JIGGLE_STEP_MS)
-    private const val JIGGLE_MS = 140
-    private const val JIGGLE_STEP_MS = 15
+    /**
+     * Edit mode's organic Apple-style sinusoidal jiggle: each icon rocks on its own prime-ish period
+     * (136..178 ms) with EaseInOutSine so turnarounds feel soft and physical, never stiff or mechanical.
+     */
+    fun <T> jiggle(seed: Int): TweenSpec<T> = tween(
+        durationMillis = JIGGLE_MS + kotlin.math.abs(seed) % 5 * JIGGLE_STEP_MS,
+        easing = androidx.compose.animation.core.EaseInOutSine,
+    )
+    private const val JIGGLE_MS = 136
+    private const val JIGGLE_STEP_MS = 11
 
     /** The feed pause's breath (in 2.5 s, out 2.5 s), before the choices appear. */
     const val BREATH_MS = 5_000L

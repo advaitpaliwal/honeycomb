@@ -588,6 +588,46 @@ fun BottomSheet(
     )
 }
 
+/**
+ * iOS / watchOS-style top-left minus badge shown on jiggling icons in edit mode.
+ * Visually compact (22 dp frosted disc) with generous 36 dp touch hit area so tapping Delete never misses.
+ */
+@Composable
+fun JiggleDeleteBadge(
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val view = LocalView.current
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier = modifier
+            .size(34.dp)
+            .fluidPress(interaction, pressedScale = 0.85f)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    onClick()
+                },
+            )
+            .semantics { this.contentDescription = contentDescription },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(22.dp)
+                .surface(HoneycombColors.button.copy(alpha = 0.94f), Circle, rim = false)
+                .border(0.75.dp, HoneycombColors.outline.copy(alpha = 0.25f), Circle),
+            contentAlignment = Alignment.Center,
+        ) {
+            Glyph(Symbols.remove, HoneycombColors.label, 14.dp)
+        }
+    }
+}
+
 /** Native Material 3 ModalBottomSheet wrapping [ActionMenu] with real drag-to-dismiss physics and scrim. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

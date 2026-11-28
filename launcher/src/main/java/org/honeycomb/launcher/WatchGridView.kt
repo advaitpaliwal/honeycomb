@@ -2,6 +2,8 @@ package org.honeycomb.launcher
 
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.StartOffset
+import androidx.compose.animation.core.StartOffsetType
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -36,6 +39,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,10 +66,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 import org.honeycomb.launcher.design.ButtonSize
 import org.honeycomb.launcher.design.CapsuleButton
-import org.honeycomb.launcher.design.CircleButton
+import org.honeycomb.launcher.design.JiggleDeleteBadge
 import org.honeycomb.launcher.design.Symbols
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyGridState
@@ -130,23 +137,72 @@ internal fun honeycombCells(keys: List<String>): List<HoneycombCell> {
     return out
 }
 
-/** Clean, subtle iOS/watchOS-style rotation-only tilt for explicit edit mode (no erratic X/Y buzzing). */
+/** Organic Apple SpringBoard-style per-icon jiggle state (rotation + subtle counter-phased micro-float). */
+internal data class JiggleState(
+    val rotationZ: Float = 0f,
+    val offsetX: Float = 0f,
+    val offsetY: Float = 0f,
+)
+
+/**
+ * Authentic iOS/watchOS SpringBoard icon wobble:
+ *  - Per-icon randomized StartOffset phase so neighboring icons NEVER rock in robotic lockstep.
+ *  - Pure sinusoidal EaseInOutSine rocking (±2.15°) coupled with subtle counter-phased micro-float (±0.55 dp).
+ *  - Smooth spring envelope so entering/exiting edit mode or lifting an icon fades seamlessly instead of snapping.
+ */
 @Composable
-internal fun rememberGentleJiggle(on: Boolean, seed: Int): Float {
-    if (!on) return 0f
-    val t = rememberInfiniteTransition(label = "gentle-jiggle")
+internal fun rememberJiggleTransform(on: Boolean, seed: Int): JiggleState {
+    val amp by animateFloatAsState(
+        targetValue = if (on) 1f else 0f,
+        animationSpec = Motion.snappy.spec(),
+        label = "jiggle-amp",
+    )
+    if (amp < 0.005f) return JiggleState()
+    val t = rememberInfiniteTransition(label = "apple-jiggle")
     val dir = if (abs(seed) % 2 == 0) 1f else -1f
+    val rotPhase = abs(seed * 37) % 135
+    val floatPhase = abs(seed * 53 + 41) % 155
     val angle by t.animateFloat(
-        initialValue = -1.75f * dir,
-        targetValue = 1.75f * dir,
+        initialValue = -2.15f * dir,
+        targetValue = 2.15f * dir,
         animationSpec = infiniteRepeatable(
             animation = Motion.jiggle(seed),
             repeatMode = RepeatMode.Reverse,
+            initialStartOffset = StartOffset(rotPhase, StartOffsetType.FastForward),
         ),
         label = "jiggle-rot",
     )
-    return angle
+    val bobY by t.animateFloat(
+        initialValue = -0.6f,
+        targetValue = 0.6f,
+        animationSpec = infiniteRepeatable(
+            animation = Motion.jiggle(seed + 17),
+            repeatMode = RepeatMode.Reverse,
+            initialStartOffset = StartOffset(floatPhase, StartOffsetType.FastForward),
+        ),
+        label = "jiggle-bob-y",
+    )
+    val bobX by t.animateFloat(
+        initialValue = -0.4f * dir,
+        targetValue = 0.4f * dir,
+        animationSpec = infiniteRepeatable(
+            animation = Motion.jiggle(seed + 29),
+            repeatMode = RepeatMode.Reverse,
+            initialStartOffset = StartOffset((floatPhase + 65) % 150, StartOffsetType.FastForward),
+        ),
+        label = "jiggle-bob-x",
+    )
+    return JiggleState(
+        rotationZ = angle * amp,
+        offsetX = bobX * amp,
+        offsetY = bobY * amp,
+    )
 }
+
+/** Backwards-compatible rotation-only jiggle for tiles (Control Centre), now phase-randomized with smooth fade. */
+@Composable
+internal fun rememberGentleJiggle(on: Boolean, seed: Int): Float =
+    rememberJiggleTransform(on, seed).rotationZ
 
 /**
  * Native Compose NestedScrollConnection for true overscroll-past-top to focus Search (never fires during a normal
@@ -252,6 +308,10 @@ fun WatchGrid(
     /** Whether the grid is currently in explicit multi-icon jiggle rearrangement mode. */
     editing: Boolean = false,
     onEditing: (Boolean) -> Unit = {},
+    /** Whether the app at [index] can be uninstalled (shows the top-left minus badge in jiggle mode). */
+    canDelete: (index: Int) -> Boolean = { false },
+    /** Called when the user taps the top-left minus badge on a jiggling icon to uninstall it. */
+    onDelete: ((index: Int) -> Unit)? = null,
     /** Optional scrollable header (e.g. search bar) that scrolls smoothly off with the grid. */
     header: (@Composable () -> Unit)? = null,
     /** Increment to scroll back to the header (e.g. swipe-down search trigger). */
@@ -278,12 +338,17 @@ fun WatchGrid(
     val currentOnMove by rememberUpdatedState(onMove)
     val currentEditing by rememberUpdatedState(editing)
     val currentOnEditing by rememberUpdatedState(onEditing)
+    val currentCanDelete by rememberUpdatedState(canDelete)
+    val currentOnDelete by rememberUpdatedState(onDelete)
     val currentKeys by rememberUpdatedState(stableKeys)
+    val scope = rememberCoroutineScope()
 
     val slotRectsWindow = remember { mutableStateMapOf<String, android.graphics.Rect>() }
     var swappedInDrag by remember { mutableStateOf(false) }
     var dragStartIndex by remember { mutableIntStateOf(-1) }
     var anyDragging by remember { mutableStateOf(false) }
+    var holdToJiggleJob by remember { mutableStateOf<Job?>(null) }
+    var enteredJiggleDuringHold by remember { mutableStateOf(false) }
 
     val reorderableState = rememberReorderableLazyGridState(gridState) { from, to ->
         val fromKey = from.key as? String ?: return@rememberReorderableLazyGridState
@@ -291,6 +356,8 @@ fun WatchGrid(
         val fromIdx = currentKeys.indexOf(fromKey)
         val toIdx = currentKeys.indexOf(toKey)
         if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) {
+            holdToJiggleJob?.cancel()
+            holdToJiggleJob = null
             swappedInDrag = true
             currentOnMove?.invoke(fromIdx, toIdx)
             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -384,14 +451,20 @@ fun WatchGrid(
                                 val isPressed by interactionSource.collectIsPressedAsState()
                                 val scale by animateFloatAsState(
                                     targetValue = when {
-                                        isDragging -> 1.14f
+                                        isDragging -> 1.16f
                                         isPressed && !editing -> 0.90f
                                         else -> 1f
                                     },
                                     animationSpec = if (isDragging) PICKUP_SCALE_SPRING else Motion.press.spec(),
                                     label = "grid-item-scale",
                                 )
-                                val jiggleRot = rememberGentleJiggle(editing && !isDragging, appKey.hashCode())
+                                val jiggle = rememberJiggleTransform(editing && !isDragging, appKey.hashCode())
+                                val showBadge = editing && !isDragging && currentOnDelete != null && currentCanDelete(index)
+                                val badgeScale by animateFloatAsState(
+                                    targetValue = if (showBadge) 1f else 0f,
+                                    animationSpec = Motion.snappy.spec(),
+                                    label = "grid-badge-scale",
+                                )
                                 val handleModifier = if (currentOnMove != null) {
                                     if (editing) {
                                         Modifier.draggableHandle(
@@ -420,18 +493,32 @@ fun WatchGrid(
                                                 DragOwners.activeDrag = true
                                                 anyDragging = true
                                                 swappedInDrag = false
+                                                enteredJiggleDuringHold = false
                                                 dragStartIndex = currentKeys.indexOf(appKey)
                                                 view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                                // Hold ~420ms past the pop without dragging -> enter live Apple jiggle mode right under your thumb!
+                                                holdToJiggleJob?.cancel()
+                                                holdToJiggleJob = scope.launch {
+                                                    delay(420L)
+                                                    if (!swappedInDrag && !currentEditing) {
+                                                        enteredJiggleDuringHold = true
+                                                        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                                                        currentOnEditing(true)
+                                                    }
+                                                }
                                             },
                                             onDragStopped = {
+                                                holdToJiggleJob?.cancel()
+                                                holdToJiggleJob = null
                                                 DragOwners.activeDrag = false
                                                 anyDragging = false
                                                 if (swappedInDrag) {
                                                     view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                                                } else if (!currentEditing) {
+                                                } else if (!enteredJiggleDuringHold && !currentEditing) {
                                                     val curIdx = currentKeys.indexOf(appKey).takeIf { it >= 0 } ?: dragStartIndex
                                                     if (curIdx >= 0) currentOnLongPress?.invoke(curIdx)
                                                 }
+                                                enteredJiggleDuringHold = false
                                             },
                                         )
                                     }
@@ -450,38 +537,63 @@ fun WatchGrid(
                                             .graphicsLayer {
                                                 scaleX = scale
                                                 scaleY = scale
-                                                rotationZ = jiggleRot
-                                            }
-                                            .then(if (isDragging) Modifier.shadow(14.dp, CircleShape, clip = false) else Modifier)
-                                            .clip(CircleShape)
-                                            .then(handleModifier)
-                                            .then(
-                                                if (!editing) {
-                                                    Modifier.clickable(
-                                                        interactionSource = interactionSource,
-                                                        indication = null,
-                                                    ) {
-                                                        val curIdx = currentKeys.indexOf(appKey)
-                                                        if (curIdx >= 0) currentOnTap(curIdx, slotRectsWindow[appKey])
-                                                    }
-                                                } else {
-                                                    Modifier
-                                                },
-                                            )
-                                            .onGloballyPositioned { coords ->
-                                                val w = coords.boundsInWindow()
-                                                slotRectsWindow[appKey] = android.graphics.Rect(
-                                                    w.left.roundToInt(),
-                                                    w.top.roundToInt(),
-                                                    w.right.roundToInt(),
-                                                    w.bottom.roundToInt(),
-                                                )
-                                            }
-                                            .testTag("grid-$index")
-                                            .semantics { contentDescription = labels.getOrNull(index).orEmpty() },
+                                                rotationZ = jiggle.rotationZ
+                                                translationX = jiggle.offsetX * px
+                                                translationY = jiggle.offsetY * px
+                                            },
                                     ) {
-                                        icons.getOrNull(index)?.let { bmp ->
-                                            Image(bmp, null, Modifier.fillMaxSize())
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .then(if (isDragging) Modifier.shadow(16.dp, CircleShape, clip = false) else Modifier)
+                                                .clip(CircleShape)
+                                                .then(handleModifier)
+                                                .then(
+                                                    if (!editing) {
+                                                        Modifier.clickable(
+                                                            interactionSource = interactionSource,
+                                                            indication = null,
+                                                        ) {
+                                                            val curIdx = currentKeys.indexOf(appKey)
+                                                            if (curIdx >= 0) currentOnTap(curIdx, slotRectsWindow[appKey])
+                                                        }
+                                                    } else {
+                                                        Modifier
+                                                    },
+                                                )
+                                                .onGloballyPositioned { coords ->
+                                                    val w = coords.boundsInWindow()
+                                                    slotRectsWindow[appKey] = android.graphics.Rect(
+                                                        w.left.roundToInt(),
+                                                        w.top.roundToInt(),
+                                                        w.right.roundToInt(),
+                                                        w.bottom.roundToInt(),
+                                                    )
+                                                }
+                                                .testTag("grid-$index")
+                                                .semantics { contentDescription = labels.getOrNull(index).orEmpty() },
+                                        ) {
+                                            icons.getOrNull(index)?.let { bmp ->
+                                                Image(bmp, null, Modifier.fillMaxSize())
+                                            }
+                                        }
+                                        if (badgeScale > 0.01f) {
+                                            JiggleDeleteBadge(
+                                                contentDescription = "Uninstall ${labels.getOrNull(index).orEmpty()}",
+                                                onClick = {
+                                                    val curIdx = currentKeys.indexOf(appKey).takeIf { it >= 0 } ?: index
+                                                    currentOnDelete?.invoke(curIdx)
+                                                },
+                                                modifier = Modifier
+                                                    .align(Alignment.TopStart)
+                                                    .offset(x = (-6).dp, y = (-6).dp)
+                                                    .graphicsLayer {
+                                                        scaleX = badgeScale
+                                                        scaleY = badgeScale
+                                                        alpha = badgeScale
+                                                    }
+                                                    .testTag("grid-delete-$index"),
+                                            )
                                         }
                                     }
                                 }
