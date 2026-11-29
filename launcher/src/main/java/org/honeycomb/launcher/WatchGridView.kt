@@ -72,6 +72,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import org.honeycomb.launcher.design.ButtonSize
 import org.honeycomb.launcher.design.CapsuleButton
+import org.honeycomb.launcher.design.HoneycombTheme
 import org.honeycomb.launcher.design.JiggleDeleteBadge
 import org.honeycomb.launcher.design.Symbols
 import sh.calvin.reorderable.ReorderableItem
@@ -152,6 +153,7 @@ internal data class JiggleState(
  */
 @Composable
 internal fun rememberJiggleTransform(on: Boolean, seed: Int): JiggleState {
+    if (HoneycombTheme.reduceMotion) return JiggleState()
     val amp by animateFloatAsState(
         targetValue = if (on) 1f else 0f,
         animationSpec = Motion.snappy.spec(),
@@ -320,7 +322,12 @@ fun WatchGrid(
     onPullToSearch: (() -> Unit)? = null,
     /** Optional replacement body below [header] (e.g. live search hits) so [header] never unmounts or loses IME focus. */
     overrideBody: (LazyGridScope.() -> Unit)? = null,
+    /** False during a depth-transition drag so a swipe from the 7-app grid cannot scroll All Apps before finger lift. */
+    scrollEnabled: Boolean = true,
+    /** True while All Apps is the settled active depth (drives smooth staggered icon entrance bloom). */
+    active: Boolean = true,
 ) {
+    val reduceMotion = HoneycombTheme.reduceMotion
     val stableKeys = remember(keys, labels, icons.size) {
         if (keys.size == icons.size) keys else List(icons.size) { i -> "${labels.getOrNull(i).orEmpty()}#$i" }
     }
@@ -392,6 +399,12 @@ fun WatchGrid(
     LaunchedEffect(headerScrollKey) {
         if (headerScrollKey > 0) gridState.scrollToItem(0)
     }
+    var bloomTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(active) {
+        if (active) {
+            bloomTick++
+        }
+    }
 
     Box(
         modifier = modifier
@@ -409,6 +422,7 @@ fun WatchGrid(
         LazyVerticalGrid(
             columns = GridCells.Fixed(HONEYCOMB_GRID_SPANS),
             state = gridState,
+            userScrollEnabled = scrollEnabled,
             modifier = Modifier.fillMaxSize().nestedScroll(pullToSearchConnection),
             contentPadding = PaddingValues(
                 start = 12.dp,
@@ -449,20 +463,34 @@ fun WatchGrid(
                             ReorderableItem(reorderableState, key = appKey) { isDragging ->
                                 val interactionSource = remember { MutableInteractionSource() }
                                 val isPressed by interactionSource.collectIsPressedAsState()
+                                val entrance = remember(appKey) { androidx.compose.animation.core.Animatable(if (reduceMotion || index >= 18) 1f else 0.84f) }
+                                LaunchedEffect(bloomTick, reduceMotion) {
+                                    if (reduceMotion || index >= 18) {
+                                        entrance.snapTo(1f)
+                                    } else if (bloomTick > 0) {
+                                        entrance.snapTo(0.84f)
+                                        val row = (index / 7) * 2 + if (index % 7 >= 3) 1 else 0
+                                        delay((row * 18L).coerceAtMost(90L))
+                                        entrance.animateTo(1f, Motion.bouncy.spec())
+                                    }
+                                }
                                 val scale by animateFloatAsState(
                                     targetValue = when {
                                         isDragging -> 1.16f
-                                        isPressed && !editing -> 0.90f
+                                        isPressed && !editing -> 0.88f
                                         else -> 1f
                                     },
-                                    animationSpec = if (isDragging) PICKUP_SCALE_SPRING else Motion.press.spec(),
+                                    animationSpec = Motion.orSnap(reduceMotion) {
+                                        if (isDragging) PICKUP_SCALE_SPRING else Motion.bouncy.spec()
+                                    },
                                     label = "grid-item-scale",
                                 )
+                                val combinedScale = scale * entrance.value
                                 val jiggle = rememberJiggleTransform(editing && !isDragging, appKey.hashCode())
                                 val showBadge = editing && !isDragging && currentOnDelete != null && currentCanDelete(index)
                                 val badgeScale by animateFloatAsState(
                                     targetValue = if (showBadge) 1f else 0f,
-                                    animationSpec = Motion.snappy.spec(),
+                                    animationSpec = Motion.orSnap(reduceMotion) { Motion.snappy.spec() },
                                     label = "grid-badge-scale",
                                 )
                                 val handleModifier = if (currentOnMove != null) {
@@ -528,6 +556,7 @@ fun WatchGrid(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .then(if (!isDragging && !reduceMotion) Modifier.animateItem() else Modifier)
                                         .zIndex(if (isDragging) 50f else 0f),
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -535,8 +564,8 @@ fun WatchGrid(
                                         modifier = Modifier
                                             .size(ICON_D.dp)
                                             .graphicsLayer {
-                                                scaleX = scale
-                                                scaleY = scale
+                                                scaleX = combinedScale
+                                                scaleY = combinedScale
                                                 rotationZ = jiggle.rotationZ
                                                 translationX = jiggle.offsetX * px
                                                 translationY = jiggle.offsetY * px

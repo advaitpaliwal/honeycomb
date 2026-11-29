@@ -44,8 +44,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -1265,9 +1268,24 @@ class HoneycombSettingsActivity : ComponentActivity() {
                 var quietOn by remember { mutableStateOf(Quiet.isOn(this@HoneycombSettingsActivity)) }
                 var quietMode by remember { mutableStateOf(Quiet.callMode(this@HoneycombSettingsActivity)) }
                 val quietRepeat = remember(quietMode) { Quiet.repeatCallers(this@HoneycombSettingsActivity) }
+                var showIconsPicker by remember { mutableStateOf(false) }
+                var iconThemeTick by remember { mutableIntStateOf(0) }
+                val iconSummary = remember(iconThemeTick) { IconTheme.summary(this@HoneycombSettingsActivity) }
                 val view = androidx.compose.ui.platform.LocalView.current
 
-                LazyColumn(
+                androidx.activity.compose.BackHandler(enabled = showIconsPicker) {
+                    showIconsPicker = false
+                }
+
+                if (showIconsPicker) {
+                    IconPackPickerScreen(
+                        onBack = { showIconsPicker = false },
+                        onChanged = {
+                            iconThemeTick++
+                            view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                        },
+                    )
+                } else LazyColumn(
                     Modifier.fillMaxSize().background(HoneycombColors.background).safeDrawingPadding().testTag("honeycomb-settings"),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -1280,7 +1298,7 @@ class HoneycombSettingsActivity : ComponentActivity() {
                             title = "Home screen",
                             valueText = "${homeStart.label} · ${homeStart.subtitle}",
                             index = 0,
-                            count = 6,
+                            count = 7,
                             glyph = Symbols.apps,
                             showChevron = false,
                             onClick = {
@@ -1291,6 +1309,17 @@ class HoneycombSettingsActivity : ComponentActivity() {
                                 view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                             },
                             modifier = Modifier.testTag("settings-home-start"),
+                        )
+                    }
+                    item(key = "icons") {
+                        NavSummaryRow(
+                            title = "Icons",
+                            valueText = iconSummary,
+                            index = 1,
+                            count = 7,
+                            glyph = Symbols.apps,
+                            onClick = { showIconsPicker = true },
+                            modifier = Modifier.testTag("settings-icons"),
                         )
                     }
                     item(key = "quiet-toggle") {
@@ -1304,8 +1333,8 @@ class HoneycombSettingsActivity : ComponentActivity() {
                                     view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                                 }
                             },
-                            index = 1,
-                            count = 6,
+                            index = 2,
+                            count = 7,
                             glyph = Symbols.moon,
                             modifier = Modifier.testTag("settings-quiet-toggle"),
                         )
@@ -1314,8 +1343,8 @@ class HoneycombSettingsActivity : ComponentActivity() {
                         NavSummaryRow(
                             title = "Quiet calls",
                             valueText = Quiet.summary(quietMode, quietRepeat),
-                            index = 2,
-                            count = 6,
+                            index = 3,
+                            count = 7,
                             glyph = Symbols.moon,
                             showChevron = false,
                             onClick = {
@@ -1333,8 +1362,8 @@ class HoneycombSettingsActivity : ComponentActivity() {
                         NavSummaryRow(
                             title = "Setup",
                             valueText = "Permissions & home app",
-                            index = 3,
-                            count = 6,
+                            index = 4,
+                            count = 7,
                             glyph = Symbols.apps,
                             onClick = { startActivity(setup) },
                             modifier = Modifier.testTag("settings-setup"),
@@ -1344,8 +1373,8 @@ class HoneycombSettingsActivity : ComponentActivity() {
                         NavSummaryRow(
                             title = "Block",
                             valueText = "Feeds, apps & websites",
-                            index = 4,
-                            count = 6,
+                            index = 5,
+                            count = 7,
                             glyph = Symbols.block,
                             onClick = { startActivity(Intent(this@HoneycombSettingsActivity, FeedsActivity::class.java)) },
                             modifier = Modifier.testTag("settings-feeds"),
@@ -1355,8 +1384,8 @@ class HoneycombSettingsActivity : ComponentActivity() {
                         NavSummaryRow(
                             title = updateTitle,
                             valueText = updateSubtitle,
-                            index = 5,
-                            count = 6,
+                            index = 6,
+                            count = 7,
                             glyph = Symbols.download,
                             accentActive = updateActive,
                             showChevron = false,
@@ -1401,6 +1430,175 @@ class HoneycombSettingsActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun IconPackPickerScreen(
+    onBack: () -> Unit,
+    onChanged: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    var activePack by remember { mutableStateOf(IconTheme.iconPack(ctx)) }
+    var themed by remember { mutableStateOf(IconTheme.themed(ctx)) }
+    val packs = remember(ctx) { IconTheme.installedPacks(ctx) }
+    val packIcons = remember(packs) {
+        val pm = ctx.packageManager
+        val px = iconPx(ctx)
+        packs.associate { info ->
+            val bmp = runCatching {
+                val d = pm.getApplicationIcon(info.packageName)
+                circleIcon(d, px, planIcon(d), null).let {
+                    it.copy(android.graphics.Bitmap.Config.HARDWARE, false) ?: it
+                }.asImageBitmap()
+            }.getOrNull()
+            info.packageName to bmp
+        }
+    }
+
+    LazyColumn(
+        Modifier.fillMaxSize().background(HoneycombColors.background).safeDrawingPadding().testTag("settings-icons-screen"),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        item(key = "header") {
+            MinimalScreenHeader(
+                title = "Icons",
+                onBack = onBack,
+                backTag = "icons-back",
+                modifier = Modifier.padding(bottom = 12.dp),
+            )
+        }
+        item(key = "builtin-kicker") {
+            SectionKicker("System")
+        }
+        item(key = "icon-default") {
+            IconChoiceRow(
+                title = "Default",
+                subtitle = "Full-colour app icons",
+                selected = activePack == null && !themed,
+                index = 0,
+                count = 2,
+                icon = null,
+                onClick = {
+                    IconTheme.setIconPack(ctx, null)
+                    IconTheme.setThemed(ctx, false)
+                    activePack = null
+                    themed = false
+                    onChanged()
+                },
+                modifier = Modifier.testTag("icon-choice-default"),
+            )
+        }
+        item(key = "icon-themed") {
+            IconChoiceRow(
+                title = "Themed icons",
+                subtitle = "Matches your wallpaper colour",
+                selected = activePack == null && themed,
+                index = 1,
+                count = 2,
+                icon = null,
+                onClick = {
+                    IconTheme.setThemed(ctx, true)
+                    activePack = null
+                    themed = true
+                    onChanged()
+                },
+                modifier = Modifier.testTag("icon-choice-themed"),
+            )
+        }
+        item(key = "packs-kicker") {
+            SectionKicker("Icon packs")
+        }
+        if (packs.isEmpty()) {
+            item(key = "no-packs") {
+                SettingsNote(
+                    "Install any Android icon pack and it will appear here automatically.",
+                    Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
+        } else {
+            itemsIndexed(packs, key = { _, p -> p.packageName }) { idx, pack ->
+                IconChoiceRow(
+                    title = pack.label,
+                    subtitle = pack.packageName,
+                    selected = activePack == pack.packageName,
+                    index = idx,
+                    count = packs.size,
+                    icon = packIcons[pack.packageName],
+                    onClick = {
+                        IconTheme.setIconPack(ctx, pack.packageName)
+                        activePack = pack.packageName
+                        themed = false
+                        onChanged()
+                    },
+                    modifier = Modifier.testTag("icon-choice-${pack.packageName}"),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun IconChoiceRow(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    index: Int,
+    count: Int,
+    icon: androidx.compose.ui.graphics.ImageBitmap?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = settingsCardShape(index, count)
+    androidx.compose.foundation.layout.Row(
+        modifier
+            .fillMaxWidth()
+            .surface(HoneycombColors.platter, shape, rim = false)
+            .tactileClickable(onClick = onClick, pressedScale = 0.985f)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (icon != null) {
+            androidx.compose.foundation.Image(
+                bitmap = icon,
+                contentDescription = null,
+                modifier = Modifier.size(36.dp).clip(Circle),
+            )
+        } else {
+            Box(
+                Modifier.size(36.dp).surface(
+                    if (selected) HoneycombColors.accent else HoneycombColors.button,
+                    Circle,
+                    rim = false,
+                ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Glyph(
+                    Symbols.apps,
+                    if (selected) HoneycombColors.contentFor(HoneycombColors.accent) else HoneycombColors.label,
+                    18.dp,
+                )
+            }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            BasicText(
+                text = title,
+                style = HoneycombType.headline.copy(color = HoneycombColors.label),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            BasicText(
+                text = subtitle,
+                style = HoneycombType.caption.copy(color = HoneycombColors.secondaryLabel),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (selected) {
+            Glyph(Symbols.check, HoneycombColors.accent, 20.dp)
         }
     }
 }

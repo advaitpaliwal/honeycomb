@@ -208,8 +208,9 @@ internal fun InfoFace(ms: Long, p: FacePalette) = BoxWithConstraints(Modifier.fi
     val cap = l.timeCap * fit.scale
     val timeTop = l.timeTop + (l.timeCap - cap) / 2
 
-    val date = SimpleDateFormat(DateFormat.getBestDateTimePattern(Locale.getDefault(), "EEEMMMd"), Locale.getDefault()).format(Date(ms))
-        .replace(",", "").uppercase(Locale.getDefault())
+    val locale = androidx.compose.ui.platform.LocalLocale.current.platformLocale
+    val date = SimpleDateFormat(DateFormat.getBestDateTimePattern(locale, "EEEMMMd"), locale).format(Date(ms))
+        .replace(",", "").uppercase(locale)
     Box(Modifier.padding(start = s.left, top = s.top).size(s.width, s.height).testTag("face")) {
         AtBaseline(date, Display.face(l.dateCap / InfoScale.CAP, 600, p.date, family = NativeFont), (l.dateTop + l.dateCap).dp,
             Modifier.testTag("info-date"))
@@ -226,7 +227,7 @@ internal fun InfoFace(ms: Long, p: FacePalette) = BoxWithConstraints(Modifier.fi
                             null, l.circle, p, measurer) { openMedia(ctx, mm.pkg) }
                     }
                     Complication.Alarm -> alarm?.let { a ->
-                        val at = SimpleDateFormat(if (h24) "HH:mm" else "h:mm", Locale.getDefault()).format(Date(a.triggerTime))
+                        val at = SimpleDateFormat(if (h24) "HH:mm" else "h:mm", locale).format(Date(a.triggerTime))
                         GlyphCircle("comp-alarm", R.drawable.ic_alarm, "Alarm $at", at, l.circle, p, measurer) { runCatching { a.showIntent?.send() } }
                     }
                 }

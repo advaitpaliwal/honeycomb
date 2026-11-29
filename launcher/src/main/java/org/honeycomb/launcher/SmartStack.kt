@@ -412,29 +412,32 @@ private fun EditButton(modifier: Modifier, onTap: () -> Unit) = Box(modifier.fil
  * tall condensed watchOS digital time (5:22) spanning the same height on the right.
  */
 @Composable
-private fun DateClock(ms: Long, modifier: Modifier) = Row(
-    modifier.fillMaxWidth().padding(horizontal = StackTokens.dateInset).clearAndSetSemantics {
-        contentDescription = java.text.SimpleDateFormat("EEEE, MMMM d, h:mm a", java.util.Locale.getDefault()).format(java.util.Date(ms))
-    },
-    verticalAlignment = Alignment.CenterVertically,
-) {
-    val dow = remember(ms / 60_000) {
-        java.text.SimpleDateFormat("EEE", java.util.Locale.getDefault()).format(java.util.Date(ms)).uppercase()
+private fun DateClock(ms: Long, modifier: Modifier) {
+    val locale = androidx.compose.ui.platform.LocalLocale.current.platformLocale
+    Row(
+        modifier.fillMaxWidth().padding(horizontal = StackTokens.dateInset).clearAndSetSemantics {
+            contentDescription = java.text.SimpleDateFormat("EEEE, MMMM d, h:mm a", locale).format(java.util.Date(ms))
+        },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val dow = remember(ms / 60_000, locale) {
+            java.text.SimpleDateFormat("EEE", locale).format(java.util.Date(ms)).uppercase(locale)
+        }
+        val mon = remember(ms / 60_000, locale) {
+            java.text.SimpleDateFormat("MMM", locale).format(java.util.Date(ms)).uppercase(locale)
+        }
+        val dayNum = remember(ms / 60_000, locale) {
+            java.text.SimpleDateFormat("d", locale).format(java.util.Date(ms))
+        }
+        val timeText = remember(ms / 60_000) { clock(ms) }
+        Column {
+            BasicText(dow, style = Display.stackDate(HoneycombColors.label))
+            BasicText(mon, style = Display.stackDate(HoneycombColors.label))
+            BasicText(dayNum, style = Display.stackDate(HoneycombColors.secondaryLabel))
+        }
+        Spacer(Modifier.weight(1f))
+        BasicText(timeText, style = Display.stackTime(HoneycombColors.label), maxLines = 1, softWrap = false)
     }
-    val mon = remember(ms / 60_000) {
-        java.text.SimpleDateFormat("MMM", java.util.Locale.getDefault()).format(java.util.Date(ms)).uppercase()
-    }
-    val dayNum = remember(ms / 60_000) {
-        java.text.SimpleDateFormat("d", java.util.Locale.getDefault()).format(java.util.Date(ms))
-    }
-    val timeText = remember(ms / 60_000) { clock(ms) }
-    Column {
-        BasicText(dow, style = Display.stackDate(HoneycombColors.label))
-        BasicText(mon, style = Display.stackDate(HoneycombColors.label))
-        BasicText(dayNum, style = Display.stackDate(HoneycombColors.secondaryLabel))
-    }
-    Spacer(Modifier.weight(1f))
-    BasicText(timeText, style = Display.stackTime(HoneycombColors.label), maxLines = 1, softWrap = false)
 }
 
 /** The Smart Stack's own sizes. */

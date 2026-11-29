@@ -13,7 +13,7 @@ notification dots or badges by default. Signed APKs ship on GitHub Releases (and
 
 ## Next
 
-- **Distribution:** publish a Google Play listing ([release procedure](docs/release.md)) and F-Droid / IzzyOnDroid metadata.
+- **Distribution:** publish a Google Play listing ([release procedure](docs/release.md)) alongside direct signed updates via GitHub Releases and Obtainium.
 - **More phones:** run the [cross-device matrix](docs/testing-devices.md) on physical phones (Samsung, OnePlus, Nothing, Pixel) and document what each phone maker's permissions allow.
 - **Ranking research:** study how Apple's Smart Stack decides what to show before changing Honeycomb's order. See
   [research questions and sources](docs/research.md). Prototypes are not described as features until they are verified.

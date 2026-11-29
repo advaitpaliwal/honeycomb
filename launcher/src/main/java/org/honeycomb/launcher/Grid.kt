@@ -77,7 +77,10 @@ object AppCache {
             addDataScheme("package")
         }
         ContextCompat.registerReceiver(app, object : BroadcastReceiver() {
-            override fun onReceive(c: Context, i: Intent) { reload() }
+            override fun onReceive(c: Context, i: Intent) {
+                IconTheme.clearCache()
+                reload()
+            }
         }, filter, ContextCompat.RECEIVER_EXPORTED)
     }
 }
@@ -88,8 +91,17 @@ private fun includeInAppList(pkg: String, cls: String): Boolean = !isInternal(pk
 fun installedApps(ctx: Context): List<App> {
     val pm = ctx.packageManager
     val px = iconPx(ctx)
-    val themed = IconTheme.colours(ctx)
+    val pack = IconTheme.loadActivePack(ctx)
+    val themed = if (pack == null) IconTheme.colours(ctx) else null
     val seen = LinkedHashMap<ComponentName, App>()
+
+    fun renderIcon(comp: ComponentName, stockArt: Drawable): ImageBitmap {
+        val packArt = pack?.resolveIcon(comp, stockArt, px)
+        val art = packArt ?: stockArt
+        val crop = planIcon(art)
+        val iconThemed = if (packArt != null) null else themed
+        return circleIcon(art, px, crop, iconThemed).let { it.copy(Bitmap.Config.HARDWARE, false) ?: it }.asImageBitmap()
+    }
 
     // 1. Primary user launchable activities
     pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
@@ -97,12 +109,11 @@ fun installedApps(ctx: Context): List<App> {
         .forEach { ri ->
             val comp = ComponentName(ri.activityInfo.packageName, ri.activityInfo.name)
             if (comp !in seen) {
-                val art = fullResIcon(pm, ri.activityInfo) ?: ri.loadIcon(pm)
-                val crop = planIcon(art)
+                val stockArt = fullResIcon(pm, ri.activityInfo) ?: ri.loadIcon(pm)
                 seen[comp] = App(
                     ri.loadLabel(pm).toString(),
                     comp,
-                    circleIcon(art, px, crop, themed).let { it.copy(Bitmap.Config.HARDWARE, false) ?: it }.asImageBitmap(),
+                    renderIcon(comp, stockArt),
                 )
             }
         }
@@ -114,12 +125,11 @@ fun installedApps(ctx: Context): List<App> {
             la.getActivityList(null, profile).forEach { info ->
                 val comp = info.componentName
                 if (includeInAppList(comp.packageName, comp.className) && comp !in seen) {
-                    val art = info.getIcon(android.util.DisplayMetrics.DENSITY_XXXHIGH)
-                    val crop = planIcon(art)
+                    val stockArt = info.getIcon(android.util.DisplayMetrics.DENSITY_XXXHIGH)
                     seen[comp] = App(
                         info.label.toString(),
                         comp,
-                        circleIcon(art, px, crop, themed).let { it.copy(Bitmap.Config.HARDWARE, false) ?: it }.asImageBitmap(),
+                        renderIcon(comp, stockArt),
                     )
                 }
             }
@@ -130,13 +140,12 @@ fun installedApps(ctx: Context): List<App> {
     val settingsComp = ComponentName(ctx.packageName, HoneycombSettingsActivity::class.java.name)
     if (settingsComp !in seen) {
         runCatching {
-            val art = ctx.resources.getDrawableForDensity(R.mipmap.ic_launcher, android.util.DisplayMetrics.DENSITY_XXXHIGH, ctx.theme)
+            val stockArt = ctx.resources.getDrawableForDensity(R.mipmap.ic_launcher, android.util.DisplayMetrics.DENSITY_XXXHIGH, ctx.theme)
                 ?: ctx.applicationInfo.loadIcon(pm)
-            val crop = planIcon(art)
             seen[settingsComp] = App(
                 "Honeycomb",
                 settingsComp,
-                circleIcon(art, px, crop, themed).let { it.copy(Bitmap.Config.HARDWARE, false) ?: it }.asImageBitmap(),
+                renderIcon(settingsComp, stockArt),
             )
         }
     }

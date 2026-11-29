@@ -6,7 +6,6 @@ How to check a change before you open a pull request.
 
 ```sh
 ./gradlew :launcher:assembleApp :launcher:assembleDebug :launcher:assembleDebugAndroidTest :launcher:testDebugUnitTest
-bash scripts/check-names.sh
 ```
 
 ## On an emulator
@@ -32,7 +31,4 @@ To cover more screen sizes and Android versions, see [testing across devices](te
 
 ## Screenshots and privacy
 
-The ten README screenshots in `docs/images/` were captured on a fresh Pixel 9a-size (1080 x 2424) Android 16 emulator at commit
-a16ee33, with no accounts and no personal data. Each one uses its own generated gradient wallpaper, so each shows a different set of
-phone colours. The timer is a real Live Update from Clock You, the music is Auxio playing a public-domain recording of Satie's
-Gymnopédie No. 1, the calendar holds made-up events, and the message comes from a 555 test number. `dynamic-grid.png` was recaptured the same way at commit ed14deb, when the cluster went to seven apps, with the apps ranked by Honeycomb's own launch counts. Never commit screenshots from a personal phone.
+The README screenshots in `docs/images/` were captured on a fresh Pixel 9a-size (1080 x 2424) Android 16 emulator with no accounts and no personal data. Each one uses its own generated gradient wallpaper, so each shows a different set of phone colours. The timer is a real Live Update from Clock You, the music is Auxio playing a public-domain recording of Satie's Gymnopédie No. 1, the calendar holds made-up events, and the message comes from a 555 test number. `dynamic-grid.png` was captured the same way with the 7-app cluster ranked by Honeycomb's own launch counts. Never commit screenshots from a personal phone.

@@ -371,6 +371,7 @@ fun FavouritesScreen(
     pins: List<String>,
     savedPins: List<String> = emptyList(),
     editing: Boolean,
+    active: Boolean = true,
     onEditing: (Boolean) -> Unit,
     onPins: (List<String>) -> Unit,
     onPick: (Int) -> Unit,
@@ -382,6 +383,11 @@ fun FavouritesScreen(
     onOpen: (ComponentName, android.graphics.Rect?) -> Unit,
 ) {
     val ctx = LocalContext.current
+    val reduceMotion = HoneycombTheme.reduceMotion
+    var bloomTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(active) {
+        if (active) bloomTick++
+    }
     val byKey = remember(apps) { apps.associateBy { it.component.flattenToString() } }
     val view = androidx.compose.ui.platform.LocalView.current
     val density = LocalDensity.current
@@ -696,25 +702,41 @@ fun FavouritesScreen(
                             animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
                             label = "fav-d",
                         )
+                        val bloom = remember(appKey) { Animatable(if (reduceMotion) 1f else 0.78f) }
+                        LaunchedEffect(bloomTick, reduceMotion) {
+                            if (reduceMotion) {
+                                bloom.snapTo(1f)
+                            } else if (bloomTick > 0) {
+                                bloom.snapTo(if (i == 0) 0.80f else 0.72f)
+                                if (i > 0) delay(i * 22L)
+                                bloom.animateTo(1f, Motion.bouncy.spec())
+                            }
+                        }
+                        val hubCenter = slotCenterPx(0)
+                        val bloomPull = (1f - bloom.value).coerceIn(0f, 1f)
+                        val radialPullX = if (i == 0 || isDragged) 0f else (hubCenter.x - targetCenter.x) * 0.24f * bloomPull
+                        val radialPullY = if (i == 0 || isDragged) 0f else (hubCenter.y - targetCenter.y) * 0.24f * bloomPull
                         val scale by animateFloatAsState(
                             targetValue = when {
                                 isDragged -> 1.18f
                                 isHeld -> 1.12f
-                                isPressed -> 0.91f
+                                isPressed -> 0.89f
                                 else -> 1f
                             },
-                            animationSpec = PICKUP_SCALE_SPRING,
+                            animationSpec = Motion.orSnap(reduceMotion) { PICKUP_SCALE_SPRING },
                             label = "fav-scale",
                         )
                         val dragTilt by animateFloatAsState(
                             targetValue = if (isDragged) dragTiltTarget else 0f,
-                            animationSpec = spring(dampingRatio = 0.72f, stiffness = 360f),
+                            animationSpec = Motion.orSnap(reduceMotion) { spring(dampingRatio = 0.72f, stiffness = 360f) },
                             label = "fav-drag-tilt",
                         )
                         // Snap animCenter synchronously while dragging so release starts from the EXACT finger position (zero 1-frame jump!)
                         LaunchedEffect(isDragged, dragCenterPx, targetCenter) {
                             if (isDragged) {
                                 animCenter.snapTo(dragCenterPx)
+                            } else if (reduceMotion) {
+                                animCenter.snapTo(targetCenter)
                             } else {
                                 animCenter.animateTo(targetCenter, DROP_SETTLE_SPRING)
                             }
@@ -723,12 +745,13 @@ fun FavouritesScreen(
                         val showBadge = editing && !isDragged && !isHeld
                         val badgeScale by animateFloatAsState(
                             targetValue = if (showBadge) 1f else 0f,
-                            animationSpec = Motion.snappy.spec(),
+                            animationSpec = Motion.orSnap(reduceMotion) { Motion.snappy.spec() },
                             label = "fav-badge-scale",
                         )
                         val drawCenter = if (isDragged) dragCenterPx else animCenter.value
                         val drawTopLeftX = drawCenter.x - animD * px / 2f
                         val drawTopLeftY = drawCenter.y - animD * px / 2f
+                        val finalScale = scale * bloom.value
                         Box(
                             Modifier
                                 .zIndex(if (isDragged) 20f else if (isHeld) 10f else 1f)
@@ -736,10 +759,10 @@ fun FavouritesScreen(
                                 .size(animD.dp)
                                 .graphicsLayer {
                                     rotationZ = if (isDragged) dragTilt else jiggle.rotationZ
-                                    translationX = if (isDragged) 0f else jiggle.offsetX * px
-                                    translationY = if (isDragged) 0f else jiggle.offsetY * px
-                                    scaleX = scale
-                                    scaleY = scale
+                                    translationX = (if (isDragged) 0f else jiggle.offsetX * px) + radialPullX
+                                    translationY = (if (isDragged) 0f else jiggle.offsetY * px) + radialPullY
+                                    scaleX = finalScale
+                                    scaleY = finalScale
                                 },
                         ) {
                             AppDisc(
@@ -1005,6 +1028,7 @@ fun AppListScreen(
     @Suppress("UNUSED_PARAMETER") order: List<String>,
     rowSteps: Flow<Int>,
     @Suppress("UNUSED_PARAMETER") editing: Boolean,
+    scrollEnabled: Boolean = true,
     @Suppress("UNUSED_PARAMETER") onEditing: (Boolean) -> Unit,
     @Suppress("UNUSED_PARAMETER") onOrder: (List<String>) -> Unit,
     pickFor: Int?,
@@ -1059,11 +1083,13 @@ fun AppListScreen(
     val showScrubber = trimmed.isEmpty() && visible.size >= 6
     androidx.activity.compose.BackHandler(enabled = menuApp != null) { menuApp = null }
     androidx.activity.compose.BackHandler(enabled = menuApp == null && query.isNotEmpty()) { query = "" }
+    val reduceMotion = HoneycombTheme.reduceMotion
     Backdrop(Modifier.testTag("app-list")) {
         Box(Modifier.fillMaxSize()) {
             LazyColumn(
                 Modifier.fillMaxSize().nestedScroll(listPullToSearch),
                 state = state,
+                userScrollEnabled = scrollEnabled,
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,
@@ -1097,9 +1123,15 @@ fun AppListScreen(
                     var bounds by remember { mutableStateOf(android.graphics.Rect()) }
                     val interaction = remember { MutableInteractionSource() }
                     val pressed by interaction.collectIsPressedAsState()
+                    val iconScale by animateFloatAsState(
+                        targetValue = if (pressed) 0.88f else 1f,
+                        animationSpec = Motion.orSnap(reduceMotion) { Motion.bouncy.spec() },
+                        label = "list-icon-scale",
+                    )
                     androidx.compose.foundation.layout.Row(
                         Modifier
                             .fillMaxWidth()
+                            .then(if (!reduceMotion) Modifier.animateItem() else Modifier)
                             .height(LIST_ROW.dp)
                             .clip(rounded(NativeShapes.large))
                             .fluidPress(interaction, pressedScale = 0.97f)
@@ -1132,10 +1164,15 @@ fun AppListScreen(
                         AppDisc(
                             app.icon,
                             42f,
-                            Modifier.onGloballyPositioned { c ->
-                                val r = c.boundsInWindow()
-                                bounds = android.graphics.Rect(r.left.roundToInt(), r.top.roundToInt(), r.right.roundToInt(), r.bottom.roundToInt())
-                            },
+                            Modifier
+                                .graphicsLayer {
+                                    scaleX = iconScale
+                                    scaleY = iconScale
+                                }
+                                .onGloballyPositioned { c ->
+                                    val r = c.boundsInWindow()
+                                    bounds = android.graphics.Rect(r.left.roundToInt(), r.top.roundToInt(), r.right.roundToInt(), r.bottom.roundToInt())
+                                },
                         )
                         BasicText(
                             app.label,
@@ -1233,6 +1270,8 @@ fun AppGridScreen(
     rowSteps: Flow<Int>,
     hidden: Set<String> = emptySet(),
     editing: Boolean = false,
+    scrollEnabled: Boolean = true,
+    active: Boolean = true,
     onEditing: (Boolean) -> Unit = {},
     onMove: (from: Int, to: Int) -> Unit = { _, _ -> },
     onMoveToTop: (String) -> Unit = {},
@@ -1302,6 +1341,8 @@ fun AppGridScreen(
                 header = searchHeader,
                 headerScrollKey = searchFocusKey,
                 onPullToSearch = { pullSearchKey++ },
+                scrollEnabled = scrollEnabled,
+                active = active,
                 overrideBody = if (trimmed.isEmpty()) null else {
                     {
                         items(

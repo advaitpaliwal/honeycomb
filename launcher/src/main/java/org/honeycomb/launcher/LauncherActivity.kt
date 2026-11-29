@@ -159,7 +159,7 @@ class LauncherActivity : ComponentActivity() {
                     val alphabeticalOrder = remember(all) { alphabeticalApps(all).map { it.component.flattenToString() } }
                     var grid by remember { mutableStateOf(AppOrder.savedGrid(this, tall())) }
                     var ranking by remember { mutableStateOf(ContextualRanking(emptyList(), emptyMap())) }
-                    val resumeTick = FaceTick.resumes.value
+                    val resumeTick by FaceTick.resumes.collectAsState()
                     val notifTick by MediaListener.Defaults.posted.collectAsState()
                     LaunchedEffect(space.depth, space.stack, resumeTick, notifTick) {
                         if (space.depth == Depth.Favourites || space.depth == Depth.Face || space.stack || ranking.ordered.isEmpty()) {
@@ -268,7 +268,13 @@ class LauncherActivity : ComponentActivity() {
                                             if (span > 0f) {
                                                 val from = cur.depth.ordinal.toFloat()
                                                 val to = reduce(cur, dragIntent).depth.ordinal.toFloat()
-                                                if (to != from) depthController.drag((to - from) * (px / span))
+                                                if (to != from) {
+                                                    depthController.drag(
+                                                        deltaProgress = (to - from) * (px / span),
+                                                        minProgress = minOf(from, to),
+                                                        maxProgress = maxOf(from, to),
+                                                    )
+                                                }
                                             }
                                         }
                                         else -> Unit
@@ -322,6 +328,7 @@ class LauncherActivity : ComponentActivity() {
                                     pins = shownPins,
                                     savedPins = pins,
                                     editing = editing,
+                                    active = s.depth == Depth.Favourites,
                                     onEditing = { editing = it },
                                     onPins = ::savePins,
                                     onPick = { pickFor = it; space = space.copy(depth = Depth.Apps) },
@@ -334,6 +341,7 @@ class LauncherActivity : ComponentActivity() {
                                 )
                             },
                             apps = {
+                                val appsScrollEnabled = s.depth == Depth.Apps && !depthController.tracking
                                 androidx.compose.animation.AnimatedContent(
                                     targetState = grid && pickFor == null,
                                     label = "all apps view",
@@ -351,6 +359,8 @@ class LauncherActivity : ComponentActivity() {
                                         rowSteps = rowSteps,
                                         hidden = hidden,
                                         editing = editing,
+                                        scrollEnabled = appsScrollEnabled,
+                                        active = s.depth == Depth.Apps,
                                         onEditing = { editing = it },
                                         onMove = ::moveGridApp,
                                         onMoveToTop = ::moveToTop,
@@ -378,6 +388,7 @@ class LauncherActivity : ComponentActivity() {
                                         order = alphabeticalOrder,
                                         rowSteps = rowSteps,
                                         editing = false,
+                                        scrollEnabled = appsScrollEnabled,
                                         onEditing = { editing = it },
                                         onOrder = {},
                                         pickFor = pickFor,

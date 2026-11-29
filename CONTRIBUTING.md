@@ -16,7 +16,6 @@ an unlocked bootloader or any outside service.
 - One module, `launcher`, package `org.honeycomb.launcher`. Prefer names that describe Android roles, such as
   `LauncherActivity`.
 - `app` is the build people install; `debug` builds are for tests. Keep platform-only APIs out of `app`.
-- `scripts/check-names.sh` keeps names from before the project was called Honeycomb out of the tree; CI runs it.
 
 Use JDK 17 and the SDK versions in the README. Run the unit tests, build the app, and run the instrumentation tests on
 the `honeycomb-a16` emulator (API 36); the test script resets app data only on that emulator. A test should fail for

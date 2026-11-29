@@ -232,6 +232,7 @@ fun Modifier.spaceInput(
     val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
     val leftBand by rememberUpdatedState(WindowInsets.systemGestures.getLeft(density, layoutDirection))
     val rightBand by rememberUpdatedState(WindowInsets.systemGestures.getRight(density, layoutDirection))
+    val view = androidx.compose.ui.platform.LocalView.current
     pointerInput(Unit) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -249,6 +250,7 @@ fun Modifier.spaceInput(
             var taken: Input? = null
             var fired = false
             var released = false
+            var detentTicked = false
             try {
                 while (true) {
                     val e = awaitPointerEvent(PointerEventPass.Initial)
@@ -264,8 +266,15 @@ fun Modifier.spaceInput(
                     val t = taken
                     if (t != null) {
                         e.changes.forEach { it.consume() }
-                        drag(t, travel(t, d))
-                        if (!fired && !tracks(s, t) && travel(t, d) >= EdgeSwipe.DISTANCE_DP * realDp) { fired = true; send(t) }
+                        val dist = travel(t, d)
+                        drag(t, dist)
+                        if (!detentTicked && tracks(s, t) && (s.depth == Depth.Favourites || s.depth == Depth.Face) &&
+                            (t == Input.Up || t == Input.Left) && dist >= gestureSpan(s, t, size) * 0.36f
+                        ) {
+                            detentTicked = true
+                            view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                        }
+                        if (!fired && !tracks(s, t) && dist >= EdgeSwipe.DISTANCE_DP * realDp) { fired = true; send(t) }
                     }
                     if (!c.pressed) {
                         if (t != null && !fired) {

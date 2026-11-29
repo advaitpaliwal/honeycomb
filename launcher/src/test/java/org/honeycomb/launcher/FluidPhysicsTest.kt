@@ -61,4 +61,19 @@ class FluidPhysicsTest {
         // Tiny accidental twitch -> does not commit
         assertFalse(EdgeSwipe.commits(travel = 15f, velocity = 200f, span = span, minDistance = minDist))
     }
+
+    @Test fun depthControllerClampsSingleDragToOneDepthStepDetent() {
+        // Dragging far left from Face (0f) toward Favourites (1f) must rubber-band at 1f and never jump toward Apps (2f)
+        val fromFace = DepthController(Depth.Face)
+        fromFace.drag(deltaProgress = 2.5f, minProgress = 0f, maxProgress = 1f)
+        assertTrue("Face->Favourites drag rubber-bands near 1f (${fromFace.progress})", fromFace.progress in 1f..1.14f)
+
+        // Dragging far up from Favourites (1f) toward Apps (2f) must rubber-band at 2f until finger release
+        val fromFav = DepthController(Depth.Favourites)
+        fromFav.drag(deltaProgress = 3.0f, minProgress = 1f, maxProgress = 2f)
+        assertTrue("Favourites->Apps drag stays latched at 2f detent (${fromFav.progress})", fromFav.progress in 2f..2.14f)
+        assertTrue("controller tracks finger until released", fromFav.tracking)
+        fromFav.release(0f)
+        assertFalse("controller releases tracking on finger lift", fromFav.tracking)
+    }
 }

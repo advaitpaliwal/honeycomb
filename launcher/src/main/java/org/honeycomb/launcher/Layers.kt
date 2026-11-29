@@ -46,16 +46,22 @@ internal class DepthController(initial: Depth) {
     var tracking by mutableStateOf(false)
         private set
     private var start = initial.ordinal.toFloat()
+    private var dragMin = 0f
+    private var dragMax = 2f
     private var velocity = 0f
     private var fromGesture = false
 
     val progress: Float get() = finger ?: spring.value
 
-    fun drag(deltaProgress: Float) {
-        if (!tracking) start = progress
+    fun drag(deltaProgress: Float, minProgress: Float = 0f, maxProgress: Float = 2f) {
+        if (!tracking) {
+            start = progress
+            dragMin = minOf(start, minProgress)
+            dragMax = maxOf(start, maxProgress)
+        }
         tracking = true
         fromGesture = true
-        finger = Motion.rubberBandClamp(start + deltaProgress, 0f, 2f, stretch = 0.22f)
+        finger = Motion.rubberBandClamp(start + deltaProgress, dragMin, dragMax, stretch = 0.14f)
     }
 
     fun release(velocityProgressPerSec: Float) {
