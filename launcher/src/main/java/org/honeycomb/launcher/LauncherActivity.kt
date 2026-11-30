@@ -293,8 +293,8 @@ class LauncherActivity : ComponentActivity() {
                                         }.coerceAtLeast(1f)
                                         val from = cur.depth.ordinal.toFloat()
                                         val to = reduce(cur, dragIntent).depth.ordinal.toFloat()
-                                        val dir = if (to >= from) 1f else -1f
-                                        depthController.release(dir * velocity / span)
+                                        val scale = if (to != from) (to - from) else 1f
+                                        depthController.release(scale * velocity / span)
                                     }
                                 },
                             ),
@@ -303,6 +303,7 @@ class LauncherActivity : ComponentActivity() {
                         DepthLayers(
                             depth = s.depth,
                             controller = depthController,
+                            skipFavourites = s.searchedFromFace,
                             fullWidthApps = wideGrid && grid && pickFor == null,
                             face = {
                                 Rise(

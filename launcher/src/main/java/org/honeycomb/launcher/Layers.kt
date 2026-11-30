@@ -92,15 +92,35 @@ internal class DepthController(initial: Depth) {
     }
 }
 
+/** Which depth layers should be composed for a given [depth], live [progress], and [directFaceApps] mode. */
+internal data class DepthLayerVisibility(
+    val showFace: Boolean,
+    val showFavourites: Boolean,
+    val showApps: Boolean,
+)
+
+internal fun depthLayerVisibility(
+    depth: Depth,
+    progress: Float,
+    directFaceApps: Boolean,
+): DepthLayerVisibility = DepthLayerVisibility(
+    showFace = depth == Depth.Face || (if (directFaceApps) progress < 1.99f else progress < 0.995f),
+    showFavourites = !directFaceApps && (depth == Depth.Favourites || (progress > 0.005f && progress < 1.995f)),
+    showApps = depth == Depth.Apps || (if (directFaceApps) progress > 0.01f else progress > 1.005f),
+)
+
 /**
  * Interruptible 3-level transition across Face (0f), Dynamic Grid (1f), and All Apps (2f).
  * While dragging, [controller] tracks the finger 1:1 from its live position with soft boundary rubber-banding;
  * on release, the spring inherits the finger's exact velocity.
+ * When [skipFavourites] is true (e.g. Spotlight Search opened directly from Face), interactive drags and
+ * cancels stay strictly Face (0f) <-> Apps (2f) with zero flash of the Favourites hexagon.
  */
 @Composable
 internal fun DepthLayers(
     depth: Depth,
     controller: DepthController,
+    skipFavourites: Boolean = false,
     fullWidthApps: Boolean = false,
     face: @Composable () -> Unit,
     favourites: @Composable () -> Unit,
@@ -108,37 +128,38 @@ internal fun DepthLayers(
 ) {
     val reduce = HoneycombTheme.reduceMotion
     var lastDepth by remember { mutableStateOf(depth) }
-    var directFaceApps by remember { mutableStateOf(false) }
+    var directFaceApps by remember { mutableStateOf(skipFavourites) }
     if (depth != lastDepth) {
-        directFaceApps = (lastDepth == Depth.Face && depth == Depth.Apps) || (lastDepth == Depth.Apps && depth == Depth.Face)
+        directFaceApps = skipFavourites ||
+            (lastDepth == Depth.Face && depth == Depth.Apps) ||
+            (lastDepth == Depth.Apps && depth == Depth.Face)
         lastDepth = depth
     }
-    LaunchedEffect(depth, controller.tracking) {
+    LaunchedEffect(depth, controller.tracking, skipFavourites) {
         if (controller.tracking) {
-            directFaceApps = false
+            directFaceApps = skipFavourites
             return@LaunchedEffect
         }
         controller.settle(depth.ordinal.toFloat(), reduce)
-        if (controller.progress == depth.ordinal.toFloat()) directFaceApps = false
+        if (controller.progress == depth.ordinal.toFloat()) directFaceApps = skipFavourites
     }
+    val direct = directFaceApps || skipFavourites
     Box(Modifier.fillMaxSize().background(HoneycombColors.background)) {
         val pRaw = controller.progress
-        // Keep face(), favourites(), and apps() in a single stable composition slot so flipping directFaceApps
+        // Keep face(), favourites(), and apps() in a single stable composition slot so flipping direct
         // when the swipe-down Search spring settles never unmounts apps() or drops AppSearchBar focus/keyboard.
-        val showFace = depth == Depth.Face || (if (directFaceApps) pRaw < 1.99f else pRaw < 0.995f)
-        val showFavourites = !directFaceApps && (depth == Depth.Favourites || (pRaw > 0.005f && pRaw < 1.995f))
-        val showApps = depth == Depth.Apps || (if (directFaceApps) pRaw > 0.01f else pRaw > 1.005f)
+        val vis = depthLayerVisibility(depth, pRaw, direct)
 
-        if (showFace) {
+        if (vis.showFace) {
             ScreenLayer({
-                val t = if (directFaceApps) (pRaw / 2f).coerceIn(-0.25f, 1f) else pRaw.coerceIn(-0.25f, 1f)
-                val s = 1f - (if (directFaceApps) 0.06f else 0.08f) * t
+                val t = if (direct) (pRaw / 2f).coerceIn(-0.25f, 1f) else pRaw.coerceIn(-0.25f, 1f)
+                val s = 1f - (if (direct) 0.06f else 0.08f) * t
                 scaleX = s
                 scaleY = s
-                alpha = (1f - t.coerceAtLeast(0f) * (if (directFaceApps) 1.6f else 1.4f)).coerceIn(0f, 1f)
+                alpha = (1f - t.coerceAtLeast(0f) * (if (direct) 1.6f else 1.4f)).coerceIn(0f, 1f)
             }) { face() }
         }
-        if (showFavourites) {
+        if (vis.showFavourites) {
             ScreenLayer({
                 val p = pRaw.coerceIn(0f, 2f)
                 if (p <= 1f) {
@@ -155,13 +176,13 @@ internal fun DepthLayers(
                 }
             }) { favourites() }
         }
-        if (showApps) {
+        if (vis.showApps) {
             ScreenLayer({
-                val t = if (directFaceApps) (pRaw / 2f).coerceIn(0f, 1.25f) else (pRaw - 1f).coerceIn(0f, 1.25f)
-                val s = if (directFaceApps) 1.05f - 0.05f * t else 1.08f - 0.08f * t
+                val t = if (direct) (pRaw / 2f).coerceIn(0f, 1.25f) else (pRaw - 1f).coerceIn(0f, 1.25f)
+                val s = if (direct) 1.05f - 0.05f * t else 1.08f - 0.08f * t
                 scaleX = s
                 scaleY = s
-                alpha = if (directFaceApps) ((t - 0.15f) / 0.85f).coerceIn(0f, 1f) else ((t - 0.1f) / 0.9f).coerceIn(0f, 1f)
+                alpha = if (direct) ((t - 0.15f) / 0.85f).coerceIn(0f, 1f) else ((t - 0.1f) / 0.9f).coerceIn(0f, 1f)
             }, fullWidth = fullWidthApps) { apps() }
         }
     }

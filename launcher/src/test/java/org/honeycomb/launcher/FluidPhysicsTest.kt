@@ -76,4 +76,26 @@ class FluidPhysicsTest {
         fromFav.release(0f)
         assertFalse("controller releases tracking on finger lift", fromFav.tracking)
     }
+
+    @Test fun searchFromFaceNeverFlashesFavouritesMidSwipe() {
+        // Spotlight Search opened from Watch Face -> Apps (2f) with searchedFromFace=true.
+        val searched = reduce(Space(depth = Depth.Face), Intent.Search)
+        assertEquals(Depth.Apps, searched.depth)
+        assertTrue(searched.searchedFromFace)
+        assertEquals(Depth.Face, reduce(searched, Intent.Out).depth)
+
+        // While interactively swiping right out of Search (progress passes directly through 1.0f),
+        // Favourites must stay strictly hidden and Face <-> Apps must crossfade directly.
+        for (p in listOf(1.9f, 1.5f, 1.0f, 0.5f, 0.1f)) {
+            val directVis = depthLayerVisibility(depth = Depth.Apps, progress = p, directFaceApps = true)
+            assertFalse("Favourites must never flash at progress=$p during direct Face<->Search drag", directVis.showFavourites)
+            assertTrue("Face must reveal directly at progress=$p", directVis.showFace)
+            assertTrue("Apps must remain visible during drag at progress=$p", directVis.showApps)
+        }
+
+        // Normal Apps -> Favourites swipe (not from Face Search) still shows Favourites mid-swipe.
+        val normalVis = depthLayerVisibility(depth = Depth.Apps, progress = 1.5f, directFaceApps = false)
+        assertTrue("Normal Apps->Favourites drag shows Favourites", normalVis.showFavourites)
+        assertFalse("Normal Apps->Favourites drag hides Face", normalVis.showFace)
+    }
 }
