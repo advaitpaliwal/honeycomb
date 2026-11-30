@@ -123,7 +123,10 @@ class FeedGuard : AccessibilityService() {
         val appLabel = runCatching {
             packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
         }.getOrDefault(rule.label)
-        startActivity(FeedPauseActivity.intent(this, pkg, appLabel))
+        val pauseOpts = android.app.ActivityOptions.makeBasic()
+            .setSplashScreenStyle(android.window.SplashScreen.SPLASH_SCREEN_STYLE_SOLID_COLOR)
+            .toBundle()
+        startActivity(FeedPauseActivity.intent(this, pkg, appLabel), pauseOpts)
     }
 
     /**

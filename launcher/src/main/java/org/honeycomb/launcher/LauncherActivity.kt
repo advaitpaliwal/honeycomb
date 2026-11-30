@@ -519,13 +519,16 @@ class LauncherActivity : ComponentActivity() {
         val bounds = from?.takeUnless { it.isEmpty }
         val options = bounds?.let {
             runCatching { ActivityOptions.makeScaleUpAnimation(window.decorView, it.left, it.top, it.width(), it.height()) }.getOrNull()
+        } ?: ActivityOptions.makeBasic()
+        if (component.packageName == packageName) {
+            options.setSplashScreenStyle(android.window.SplashScreen.SPLASH_SCREEN_STYLE_SOLID_COLOR)
         }
         val app = android.content.Intent.makeMainActivity(component).apply {
             addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
             sourceBounds = bounds
         }
         inFront = false
-        val started = runCatching { startActivity(app, options?.toBundle()) }.isSuccess ||
+        val started = runCatching { startActivity(app, options.toBundle()) }.isSuccess ||
             runCatching { startActivity(app) }.isSuccess
         if (started) {
             launched = component
