@@ -97,10 +97,12 @@ fun installedApps(ctx: Context): List<App> {
 
     fun renderIcon(comp: ComponentName, stockArt: Drawable): ImageBitmap {
         val packArt = pack?.resolveIcon(comp, stockArt, px)
-        val art = packArt ?: stockArt
-        val crop = planIcon(art)
-        val iconThemed = if (packArt != null) null else themed
-        return circleIcon(art, px, crop, iconThemed).let { it.copy(Bitmap.Config.HARDWARE, false) ?: it }.asImageBitmap()
+        val bmp = if (packArt != null) {
+            packIcon(packArt, px)
+        } else {
+            circleIcon(stockArt, px, planIcon(stockArt), themed)
+        }
+        return bmp.let { it.copy(Bitmap.Config.HARDWARE, false) ?: it }.asImageBitmap()
     }
 
     // 1. Primary user launchable activities
@@ -198,6 +200,88 @@ fun circleIcon(icon: Drawable, px: Int, crop: FloatArray? = planIcon(icon), them
     // canvas applies a mode only where the shape draws; a software clipPath is not anti-aliased)
     val outside = android.graphics.Path(systemMask(px)).apply { fillType = android.graphics.Path.FillType.INVERSE_WINDING }
     canvas.drawPath(outside, Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) })
+    return out
+}
+
+/** Subtle breathing margin around third-party icon pack glyphs so square/line-art icons sit cleanly in the grid. */
+internal const val PACK_ICON_INSET_FRACTION = 0.05f
+
+internal data class IconRenderPlan(
+    val applySystemMask: Boolean,
+    val applyAutoCrop: Boolean,
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int,
+)
+
+/**
+ * Computes whether system masking / auto-crop apply and the destination bounds inside [px] x [px].
+ * Third-party icon packs (e.g. Arcticons, Whicons, Delta) define their own silhouette and padding, so they bypass
+ * [systemMask] and [planIcon] auto-zoom and preserve aspect ratio with a subtle breathing inset.
+ */
+internal fun iconRenderPlan(
+    fromIconPack: Boolean,
+    px: Int,
+    intrinsicW: Int,
+    intrinsicH: Int,
+    insetFraction: Float = PACK_ICON_INSET_FRACTION,
+): IconRenderPlan {
+    if (!fromIconPack) {
+        return IconRenderPlan(
+            applySystemMask = true,
+            applyAutoCrop = true,
+            left = 0,
+            top = 0,
+            right = px,
+            bottom = px,
+        )
+    }
+    val inset = (px * insetFraction).roundToInt().coerceIn(0, px / 4)
+    val maxBox = (px - 2 * inset).coerceAtLeast(1)
+    val drawW: Int
+    val drawH: Int
+    if (intrinsicW > 0 && intrinsicH > 0 && intrinsicW != intrinsicH) {
+        if (intrinsicW > intrinsicH) {
+            drawW = maxBox
+            drawH = (maxBox * (intrinsicH.toFloat() / intrinsicW.toFloat())).roundToInt().coerceIn(1, maxBox)
+        } else {
+            drawH = maxBox
+            drawW = (maxBox * (intrinsicW.toFloat() / intrinsicH.toFloat())).roundToInt().coerceIn(1, maxBox)
+        }
+    } else {
+        drawW = maxBox
+        drawH = maxBox
+    }
+    val left = (px - drawW) / 2
+    val top = (px - drawH) / 2
+    return IconRenderPlan(
+        applySystemMask = false,
+        applyAutoCrop = false,
+        left = left,
+        top = top,
+        right = left + drawW,
+        bottom = top + drawH,
+    )
+}
+
+/**
+ * Renders a resolved third-party icon pack drawable into a transparent [px] x [px] bitmap without [planIcon] zoom
+ * cropping or [systemMask] clipping, keeping square/shapeless vector packs (like Arcticons) completely intact.
+ */
+fun packIcon(icon: Drawable, px: Int): Bitmap {
+    val out = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(out)
+    val plan = iconRenderPlan(
+        fromIconPack = true,
+        px = px,
+        intrinsicW = icon.intrinsicWidth,
+        intrinsicH = icon.intrinsicHeight,
+    )
+    icon.mutate().run {
+        setBounds(plan.left, plan.top, plan.right, plan.bottom)
+        draw(canvas)
+    }
     return out
 }
 

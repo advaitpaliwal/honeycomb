@@ -556,7 +556,6 @@ fun WatchGrid(
                                             modifier = Modifier
                                                 .fillMaxSize()
                                                 .then(if (isDragging) Modifier.shadow(16.dp, CircleShape, clip = false) else Modifier)
-                                                .clip(CircleShape)
                                                 .then(handleModifier)
                                                 .then(
                                                     if (!editing) {

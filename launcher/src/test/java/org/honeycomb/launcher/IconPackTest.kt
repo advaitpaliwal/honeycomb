@@ -74,4 +74,50 @@ class IconPackTest {
         assertEquals(1f, filter.scale, 0f)
         assertFalse(filter.hasFallbackTemplate)
     }
+
+    @Test fun thirdPartyPackIconBypassesSystemMaskAndPreservesAllFourSquareCorners() {
+        val px = 200
+        val packPlan = iconRenderPlan(fromIconPack = true, px = px, intrinsicW = 48, intrinsicH = 48)
+        assertFalse("third-party pack icons must bypass systemMask clipping", packPlan.applySystemMask)
+        assertFalse("third-party pack icons must bypass planIcon auto-zoom crop", packPlan.applyAutoCrop)
+        assertEquals(10, packPlan.left)
+        assertEquals(10, packPlan.top)
+        assertEquals(190, packPlan.right)
+        assertEquals(190, packPlan.bottom)
+
+        // Stock icons still keep systemMask + auto-crop intact
+        val stockPlan = iconRenderPlan(fromIconPack = false, px = px, intrinsicW = 48, intrinsicH = 48)
+        assertTrue(stockPlan.applySystemMask)
+        assertTrue(stockPlan.applyAutoCrop)
+
+        // Simulate a transparent-background Arcticons-style square outline rendered with packPlan:
+        // its 4 corners lie strictly outside an inscribed circle (r > px/2) yet remain 100% opaque unclipped.
+        val pixels = IntArray(px * px)
+        val stroke = 4
+        for (y in packPlan.top until packPlan.bottom) {
+            for (x in packPlan.left until packPlan.right) {
+                val onBorder = (x - packPlan.left) < stroke || (packPlan.right - 1 - x) < stroke ||
+                    (y - packPlan.top) < stroke || (packPlan.bottom - 1 - y) < stroke
+                if (onBorder) pixels[y * px + x] = 0xFFFFFFFF.toInt()
+            }
+        }
+        val corners = listOf(
+            packPlan.left to packPlan.top,
+            (packPlan.right - 1) to packPlan.top,
+            packPlan.left to (packPlan.bottom - 1),
+            (packPlan.right - 1) to (packPlan.bottom - 1),
+        )
+        for ((cx, cy) in corners) {
+            val distFromCenter = kotlin.math.hypot((cx + 0.5 - px / 2.0), (cy + 0.5 - px / 2.0))
+            assertTrue("corner ($cx,$cy) is outside a circular systemMask (r=$distFromCenter > ${px / 2.0})", distFromCenter > px / 2.0)
+            assertEquals("corner ($cx,$cy) must remain unclipped", 0xFFFFFFFF.toInt(), pixels[cy * px + cx])
+        }
+
+        // Non-square pack drawables preserve aspect ratio centered inside the inset box
+        val widePlan = iconRenderPlan(fromIconPack = true, px = 200, intrinsicW = 200, intrinsicH = 100)
+        assertEquals(180, widePlan.right - widePlan.left)
+        assertEquals(90, widePlan.bottom - widePlan.top)
+        assertEquals(10, widePlan.left)
+        assertEquals(55, widePlan.top)
+    }
 }
