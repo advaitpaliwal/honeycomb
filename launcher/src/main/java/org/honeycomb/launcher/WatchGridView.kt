@@ -399,12 +399,6 @@ fun WatchGrid(
     LaunchedEffect(headerScrollKey) {
         if (headerScrollKey > 0) gridState.scrollToItem(0)
     }
-    var bloomTick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(active) {
-        if (active) {
-            bloomTick++
-        }
-    }
 
     Box(
         modifier = modifier
@@ -463,29 +457,17 @@ fun WatchGrid(
                             ReorderableItem(reorderableState, key = appKey) { isDragging ->
                                 val interactionSource = remember { MutableInteractionSource() }
                                 val isPressed by interactionSource.collectIsPressedAsState()
-                                val entrance = remember(appKey) { androidx.compose.animation.core.Animatable(if (reduceMotion || index >= 18) 1f else 0.84f) }
-                                LaunchedEffect(bloomTick, reduceMotion) {
-                                    if (reduceMotion || index >= 18) {
-                                        entrance.snapTo(1f)
-                                    } else if (bloomTick > 0) {
-                                        entrance.snapTo(0.84f)
-                                        val row = (index / 7) * 2 + if (index % 7 >= 3) 1 else 0
-                                        delay((row * 18L).coerceAtMost(90L))
-                                        entrance.animateTo(1f, Motion.bouncy.spec())
-                                    }
-                                }
                                 val scale by animateFloatAsState(
                                     targetValue = when {
                                         isDragging -> 1.16f
-                                        isPressed && !editing -> 0.88f
+                                        isPressed && !editing -> 0.90f
                                         else -> 1f
                                     },
                                     animationSpec = Motion.orSnap(reduceMotion) {
-                                        if (isDragging) PICKUP_SCALE_SPRING else Motion.bouncy.spec()
+                                        if (isDragging) PICKUP_SCALE_SPRING else Motion.press.spec()
                                     },
                                     label = "grid-item-scale",
                                 )
-                                val combinedScale = scale * entrance.value
                                 val jiggle = rememberJiggleTransform(editing && !isDragging, appKey.hashCode())
                                 val showBadge = editing && !isDragging && currentOnDelete != null && currentCanDelete(index)
                                 val badgeScale by animateFloatAsState(
@@ -556,7 +538,6 @@ fun WatchGrid(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .then(if (!isDragging && !reduceMotion) Modifier.animateItem() else Modifier)
                                         .zIndex(if (isDragging) 50f else 0f),
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -564,8 +545,8 @@ fun WatchGrid(
                                         modifier = Modifier
                                             .size(ICON_D.dp)
                                             .graphicsLayer {
-                                                scaleX = combinedScale
-                                                scaleY = combinedScale
+                                                scaleX = scale
+                                                scaleY = scale
                                                 rotationZ = jiggle.rotationZ
                                                 translationX = jiggle.offsetX * px
                                                 translationY = jiggle.offsetY * px

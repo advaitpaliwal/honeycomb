@@ -371,7 +371,7 @@ fun FavouritesScreen(
     pins: List<String>,
     savedPins: List<String> = emptyList(),
     editing: Boolean,
-    active: Boolean = true,
+    @Suppress("UNUSED_PARAMETER") active: Boolean = true,
     onEditing: (Boolean) -> Unit,
     onPins: (List<String>) -> Unit,
     onPick: (Int) -> Unit,
@@ -384,10 +384,6 @@ fun FavouritesScreen(
 ) {
     val ctx = LocalContext.current
     val reduceMotion = HoneycombTheme.reduceMotion
-    var bloomTick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(active) {
-        if (active) bloomTick++
-    }
     val byKey = remember(apps) { apps.associateBy { it.component.flattenToString() } }
     val view = androidx.compose.ui.platform.LocalView.current
     val density = LocalDensity.current
@@ -702,25 +698,11 @@ fun FavouritesScreen(
                             animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
                             label = "fav-d",
                         )
-                        val bloom = remember(appKey) { Animatable(if (reduceMotion) 1f else 0.78f) }
-                        LaunchedEffect(bloomTick, reduceMotion) {
-                            if (reduceMotion) {
-                                bloom.snapTo(1f)
-                            } else if (bloomTick > 0) {
-                                bloom.snapTo(if (i == 0) 0.80f else 0.72f)
-                                if (i > 0) delay(i * 22L)
-                                bloom.animateTo(1f, Motion.bouncy.spec())
-                            }
-                        }
-                        val hubCenter = slotCenterPx(0)
-                        val bloomPull = (1f - bloom.value).coerceIn(0f, 1f)
-                        val radialPullX = if (i == 0 || isDragged) 0f else (hubCenter.x - targetCenter.x) * 0.24f * bloomPull
-                        val radialPullY = if (i == 0 || isDragged) 0f else (hubCenter.y - targetCenter.y) * 0.24f * bloomPull
                         val scale by animateFloatAsState(
                             targetValue = when {
                                 isDragged -> 1.18f
                                 isHeld -> 1.12f
-                                isPressed -> 0.89f
+                                isPressed -> 0.91f
                                 else -> 1f
                             },
                             animationSpec = Motion.orSnap(reduceMotion) { PICKUP_SCALE_SPRING },
@@ -751,7 +733,6 @@ fun FavouritesScreen(
                         val drawCenter = if (isDragged) dragCenterPx else animCenter.value
                         val drawTopLeftX = drawCenter.x - animD * px / 2f
                         val drawTopLeftY = drawCenter.y - animD * px / 2f
-                        val finalScale = scale * bloom.value
                         Box(
                             Modifier
                                 .zIndex(if (isDragged) 20f else if (isHeld) 10f else 1f)
@@ -759,10 +740,10 @@ fun FavouritesScreen(
                                 .size(animD.dp)
                                 .graphicsLayer {
                                     rotationZ = if (isDragged) dragTilt else jiggle.rotationZ
-                                    translationX = (if (isDragged) 0f else jiggle.offsetX * px) + radialPullX
-                                    translationY = (if (isDragged) 0f else jiggle.offsetY * px) + radialPullY
-                                    scaleX = finalScale
-                                    scaleY = finalScale
+                                    translationX = if (isDragged) 0f else jiggle.offsetX * px
+                                    translationY = if (isDragged) 0f else jiggle.offsetY * px
+                                    scaleX = scale
+                                    scaleY = scale
                                 },
                         ) {
                             AppDisc(
