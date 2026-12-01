@@ -102,7 +102,7 @@ fun installedApps(ctx: Context): List<App> {
         } else {
             circleIcon(stockArt, px, planIcon(stockArt), themed)
         }
-        return bmp.let { it.copy(Bitmap.Config.HARDWARE, false) ?: it }.asImageBitmap()
+        return toHardwareBitmapIfSupported(bmp).asImageBitmap()
     }
 
     // 1. Primary user launchable activities
@@ -123,8 +123,11 @@ fun installedApps(ctx: Context): List<App> {
     // 2. Also include any launchable apps from secondary/work profiles via LauncherApps
     runCatching {
         val la = ctx.getSystemService(android.content.pm.LauncherApps::class.java)
-        la?.profiles?.forEach { profile ->
-            la.getActivityList(null, profile).forEach { info ->
+        val profiles = if (la == null) emptyList()
+        else if (android.os.Build.VERSION.SDK_INT >= 26) Api26LauncherProfiles.of(la)
+        else ctx.getSystemService(android.os.UserManager::class.java)?.userProfiles.orEmpty()
+        profiles.forEach { profile ->
+            la?.getActivityList(null, profile)?.forEach { info ->
                 val comp = info.componentName
                 if (includeInAppList(comp.packageName, comp.className) && comp !in seen) {
                     val stockArt = info.getIcon(android.util.DisplayMetrics.DENSITY_XXXHIGH)
@@ -179,14 +182,12 @@ private fun fullResIcon(pm: android.content.pm.PackageManager, info: android.con
 fun circleIcon(icon: Drawable, px: Int, crop: FloatArray? = planIcon(icon), themed: IconTheme.Colours? = null): Bitmap {
     val out = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(out)
-    val mono = (icon as? AdaptiveIconDrawable)?.monochrome
+    val isAdaptive = android.os.Build.VERSION.SDK_INT >= 26 && Api26AdaptiveIcon.isAdaptive(icon)
+    val drewThemedMono = themed != null && android.os.Build.VERSION.SDK_INT >= 33 &&
+        Api33MonochromeIcon.drawIfMonochrome(icon, canvas, px, themed)
     when {
-        themed != null && mono != null -> {
-            canvas.drawColor(themed.background)
-            val o = (px * AdaptiveIconDrawable.getExtraInsetFraction()).roundToInt()
-            mono.mutate().run { setTint(themed.glyph); setBounds(-o, -o, px + o, px + o); draw(canvas) }
-        }
-        icon is AdaptiveIconDrawable || crop == null -> drawArt(icon, canvas, px)
+        drewThemedMono -> Unit
+        isAdaptive || crop == null -> drawArt(icon, canvas, px)
         else -> {
             val s = px / crop[2] // the whole art's size in px
             canvas.save()
@@ -285,23 +286,26 @@ fun packIcon(icon: Drawable, px: Int): Bitmap {
     return out
 }
 
-/** The phone's icon shape at [px] across: the mask every adaptive icon on this device is cut with. */
+/** The phone's icon shape at [px] across: the mask every adaptive icon on this device is cut with (or a clean circle below API 26). */
 fun systemMask(px: Int): android.graphics.Path =
-    AdaptiveIconDrawable(android.graphics.drawable.ColorDrawable(0), null).apply { setBounds(0, 0, px, px) }.iconMask
+    if (android.os.Build.VERSION.SDK_INT >= 26) Api26AdaptiveIcon.mask(px)
+    else android.graphics.Path().apply { addOval(0f, 0f, px.toFloat(), px.toFloat(), android.graphics.Path.Direction.CW) }
 
 /** The size the art is measured at to find its crop: the 72 dp mask at 4 px per dp. */
 const val PLAN_PX = 288
 
-/** Where [icon]'s art fills the circle ([planCrop]), measured once at [PLAN_PX]. */
+/** Where [icon]'s art fills the circle ([planIcon]), measured once at [PLAN_PX]. */
 fun planIcon(icon: Drawable): FloatArray? {
     val art = Bitmap.createBitmap(PLAN_PX, PLAN_PX, Bitmap.Config.ARGB_8888)
     drawArt(icon, Canvas(art), PLAN_PX)
-    return planCrop(pixelsOf(art), PLAN_PX, icon is AdaptiveIconDrawable)
+    val isAdaptive = android.os.Build.VERSION.SDK_INT >= 26 && Api26AdaptiveIcon.isAdaptive(icon)
+    return planCrop(pixelsOf(art), PLAN_PX, isAdaptive)
 }
 
 /** The icon's art over [size]: an adaptive icon's layers as the mask shows them, or a legacy icon's whole square. */
 private fun drawArt(icon: Drawable, canvas: Canvas, size: Int) {
-    if (icon is AdaptiveIconDrawable) drawLayers(icon, canvas, size) else icon.run { setBounds(0, 0, size, size); draw(canvas) }
+    if (android.os.Build.VERSION.SDK_INT >= 26 && Api26AdaptiveIcon.drawIfAdaptive(icon, canvas, size)) return
+    icon.run { setBounds(0, 0, size, size); draw(canvas) }
 }
 
 /**
@@ -368,10 +372,47 @@ internal fun contentMask(argb: IntArray, size: Int, plate: Int, tol: Int): IntAr
     return IntArray(m.size) { if (outside[it]) 0 else 255 }
 }
 
-/** An adaptive icon's background then foreground, the 108 dp layers outset past the [size] square the mask shows. */
-private fun drawLayers(a: AdaptiveIconDrawable, canvas: Canvas, size: Int) {
-    val o = (size * AdaptiveIconDrawable.getExtraInsetFraction()).roundToInt()
-    for (l in listOf(a.background, a.foreground)) l?.run { setBounds(-o, -o, size + o, size + o); draw(canvas) }
+internal fun toHardwareBitmapIfSupported(bmp: Bitmap): Bitmap =
+    if (android.os.Build.VERSION.SDK_INT >= 26) Api26HardwareBitmap.copy(bmp) else bmp
+
+@androidx.annotation.RequiresApi(26)
+private object Api26HardwareBitmap {
+    fun copy(bmp: Bitmap): Bitmap = bmp.copy(Bitmap.Config.HARDWARE, false) ?: bmp
+}
+
+@androidx.annotation.RequiresApi(26)
+internal object Api26LauncherProfiles {
+    fun of(la: android.content.pm.LauncherApps): List<android.os.UserHandle> = la.profiles
+}
+
+@androidx.annotation.RequiresApi(26)
+internal object Api26AdaptiveIcon {
+    fun isAdaptive(icon: Drawable): Boolean = icon is AdaptiveIconDrawable
+    fun mask(px: Int): android.graphics.Path =
+        AdaptiveIconDrawable(android.graphics.drawable.ColorDrawable(0), null).apply { setBounds(0, 0, px, px) }.iconMask
+    fun drawIfAdaptive(icon: Drawable, canvas: Canvas, size: Int): Boolean {
+        if (icon !is AdaptiveIconDrawable) return false
+        val o = (size * AdaptiveIconDrawable.getExtraInsetFraction()).roundToInt()
+        for (l in listOf(icon.background, icon.foreground)) l?.run { setBounds(-o, -o, size + o, size + o); draw(canvas) }
+        return true
+    }
+    fun drawSquareIfAdaptive(icon: Drawable, canvas: Canvas, px: Int): Boolean {
+        if (icon !is AdaptiveIconDrawable) return false
+        val e = px / 4
+        listOfNotNull(icon.background, icon.foreground).forEach { l -> l.setBounds(-e, -e, px + e, px + e); l.draw(canvas) }
+        return true
+    }
+}
+
+@androidx.annotation.RequiresApi(33)
+private object Api33MonochromeIcon {
+    fun drawIfMonochrome(icon: Drawable, canvas: Canvas, px: Int, themed: IconTheme.Colours): Boolean {
+        val mono = (icon as? AdaptiveIconDrawable)?.monochrome ?: return false
+        canvas.drawColor(themed.background)
+        val o = (px * AdaptiveIconDrawable.getExtraInsetFraction()).roundToInt()
+        mono.mutate().run { setTint(themed.glyph); setBounds(-o, -o, px + o, px + o); draw(canvas) }
+        return true
+    }
 }
 
 private fun pixelsOf(b: Bitmap): IntArray = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }

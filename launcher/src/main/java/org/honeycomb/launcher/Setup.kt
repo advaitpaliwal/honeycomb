@@ -77,11 +77,13 @@ object Restricted {
      * only after Android has refused the toggle once. So setup sends the person to the Settings page first, and shows
      * this screen when a sideloaded install comes back from it still without access.
      */
+    @Suppress("InlinedApi")
     fun sideloaded(source: Int): Boolean =
         source == PackageInstaller.PACKAGE_SOURCE_LOCAL_FILE || source == PackageInstaller.PACKAGE_SOURCE_DOWNLOADED_FILE
 
     fun sideloaded(ctx: Context): Boolean =
-        runCatching { sideloaded(ctx.packageManager.getInstallSourceInfo(ctx.packageName).packageSource) }.getOrDefault(false)
+        if (android.os.Build.VERSION.SDK_INT >= 33) runCatching { sideloaded(Api33InstallSource.of(ctx)) }.getOrDefault(false)
+        else false
 
     fun appInfo(ctx: Context) = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", ctx.packageName, null))
 }
@@ -113,15 +115,33 @@ object Setup {
     fun granted(ctx: Context): Set<Step> = Step.entries.filter { isGranted(ctx, it) }.toSet()
 
     private fun isGranted(ctx: Context, step: Step): Boolean = when (step) {
-        Step.Home -> ctx.getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_HOME)
-        Step.Navigation -> usesGestureNavigation(Settings.Secure.getInt(ctx.contentResolver, "navigation_mode", -1))
-        Step.Notifications -> ctx.getSystemService(NotificationManager::class.java)
-            .isNotificationListenerAccessGranted(ComponentName(ctx, MediaListener::class.java))
+        Step.Home -> if (android.os.Build.VERSION.SDK_INT >= 29) Api29HomeRole.isHeld(ctx) else isDefaultHomeLegacy(ctx)
+        Step.Navigation -> android.os.Build.VERSION.SDK_INT < 29 ||
+            usesGestureNavigation(Settings.Secure.getInt(ctx.contentResolver, "navigation_mode", -1))
+        Step.Notifications -> if (android.os.Build.VERSION.SDK_INT >= 27) {
+            Api27NotificationAccess.isGranted(ctx, ComponentName(ctx, MediaListener::class.java))
+        } else {
+            ctx.packageName in androidx.core.app.NotificationManagerCompat.getEnabledListenerPackages(ctx)
+        }
         Step.Quiet -> Quiet.granted(ctx) && Quiet.chosen(ctx)
-        Step.Usage -> ctx.getSystemService(AppOpsManager::class.java)
-            .unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.packageName) == AppOpsManager.MODE_ALLOWED
+        Step.Usage -> {
+            val ops = ctx.getSystemService(AppOpsManager::class.java)
+            val mode = if (ops == null) AppOpsManager.MODE_IGNORED
+            else if (android.os.Build.VERSION.SDK_INT >= 29) Api29AppOps.check(ops, AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.packageName)
+            else {
+                @Suppress("DEPRECATION")
+                ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.packageName)
+            }
+            mode == AppOpsManager.MODE_ALLOWED
+        }
         Step.Brightness -> Settings.System.canWrite(ctx)
     }
+
+    internal fun isDefaultHomeLegacy(ctx: Context): Boolean = runCatching {
+        val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        val resolved = ctx.packageManager.resolveActivity(homeIntent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
+        resolved?.activityInfo?.packageName == ctx.packageName
+    }.getOrDefault(false)
 
     fun openSettings(ctx: Context, step: Step) {
         settings(ctx, step).firstOrNull { runCatching { ctx.startActivity(it) }.isSuccess }
@@ -234,10 +254,10 @@ class SetupActivity : ComponentActivity() {
     private fun pass(s: Step) { passed += s; refresh() }
 
     private fun act(s: Step) {
-        if (s == Step.Home) {
-            val roles = getSystemService(RoleManager::class.java)
-            if (roles.isRoleAvailable(RoleManager.ROLE_HOME)) {
-                @Suppress("DEPRECATION") startActivityForResult(roles.createRequestRoleIntent(RoleManager.ROLE_HOME), s.ordinal)
+        if (s == Step.Home && android.os.Build.VERSION.SDK_INT >= 29) {
+            val roleIntent = Api29HomeRole.requestIntent(this)
+            if (roleIntent != null) {
+                @Suppress("DEPRECATION") startActivityForResult(roleIntent, s.ordinal)
                 return
             }
         }
@@ -253,6 +273,28 @@ class SetupActivity : ComponentActivity() {
     }
 }
 
+@androidx.annotation.RequiresApi(27)
+private object Api27NotificationAccess {
+    fun isGranted(ctx: Context, comp: ComponentName): Boolean =
+        ctx.getSystemService(NotificationManager::class.java)?.isNotificationListenerAccessGranted(comp) == true
+}
+
+@androidx.annotation.RequiresApi(29)
+private object Api29HomeRole {
+    fun isHeld(ctx: Context): Boolean =
+        ctx.getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_HOME) == true
+
+    fun requestIntent(ctx: Context): Intent? {
+        val roles = ctx.getSystemService(RoleManager::class.java) ?: return null
+        return if (roles.isRoleAvailable(RoleManager.ROLE_HOME)) roles.createRequestRoleIntent(RoleManager.ROLE_HOME) else null
+    }
+}
+
+@androidx.annotation.RequiresApi(33)
+private object Api33InstallSource {
+    fun of(ctx: Context): Int = ctx.packageManager.getInstallSourceInfo(ctx.packageName).packageSource
+}
+
 /**
  * The status bar hidden and one layout unit per dp, as on the home. The navigation bar stays shown and transparent, as on
  * the home: hidden, the first swipe up only reveals it, so the home gesture would never leave setup.
@@ -264,7 +306,9 @@ private fun ComponentActivity.fullScreen(content: @Composable () -> Unit) {
         show(WindowInsetsCompat.Type.navigationBars())
         systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
     }
-    window.isNavigationBarContrastEnforced = false
+    if (android.os.Build.VERSION.SDK_INT >= 29) {
+        window.isNavigationBarContrastEnforced = false
+    }
     setContent { org.honeycomb.launcher.design.ProvideScale { content() } }
 }
 

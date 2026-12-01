@@ -10,17 +10,25 @@ import android.os.Bundle
 class PinWidgetActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val request = getSystemService(LauncherApps::class.java).getPinItemRequest(intent)
-        val info = request?.getAppWidgetProviderInfo(this)
-        if (request == null || !request.isValid || info == null) { finish(); return }
-        AlertDialog.Builder(this).setTitle("Add widget?").setMessage(info.loadLabel(packageManager))
-            .setNegativeButton("Cancel") { _, _ -> finish() }
-            .setOnCancelListener { finish() }
+        if (android.os.Build.VERSION.SDK_INT < 26) { finish(); return }
+        Api26PinWidget.handle(this)
+    }
+}
+
+@androidx.annotation.RequiresApi(26)
+private object Api26PinWidget {
+    fun handle(activity: Activity) {
+        val request = activity.getSystemService(LauncherApps::class.java)?.getPinItemRequest(activity.intent)
+        val info = request?.getAppWidgetProviderInfo(activity)
+        if (request == null || !request.isValid || info == null) { activity.finish(); return }
+        AlertDialog.Builder(activity).setTitle("Add widget?").setMessage(info.loadLabel(activity.packageManager))
+            .setNegativeButton("Cancel") { _, _ -> activity.finish() }
+            .setOnCancelListener { activity.finish() }
             .setPositiveButton("Add") { _, _ ->
-                val id = Widgets.host(this).allocateAppWidgetId()
+                val id = Widgets.host(activity).allocateAppWidgetId()
                 val accepted = runCatching { request.accept(Bundle().apply { putInt(AppWidgetManager.EXTRA_APPWIDGET_ID, id) }) }.getOrDefault(false)
-                if (accepted) Widgets.add(this, id) else Widgets.discard(this, id)
-                finish()
+                if (accepted) Widgets.add(activity, id) else Widgets.discard(activity, id)
+                activity.finish()
             }.show()
     }
 }

@@ -174,7 +174,9 @@ fun routeTransitionSpec(forward: Boolean, reduceMotion: Boolean): ContentTransfo
 /** Configures edge-to-edge transparent system bars with light/dark icon appearance matching Honeycomb's active ground. */
 fun ComponentActivity.configureEdgeToEdgeBars() {
     WindowCompat.setDecorFitsSystemWindows(window, false)
-    window.isNavigationBarContrastEnforced = false
+    if (android.os.Build.VERSION.SDK_INT >= 29) {
+        window.isNavigationBarContrastEnforced = false
+    }
     val dark = Native.isDark(this)
     val ground = Native.ground(Native.scheme(this), dark)
     window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(ground.toArgb()))

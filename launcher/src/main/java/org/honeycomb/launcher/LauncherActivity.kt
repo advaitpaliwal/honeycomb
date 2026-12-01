@@ -99,14 +99,19 @@ class LauncherActivity : ComponentActivity() {
         val users = getSystemService(android.os.UserManager::class.java)
         if (!users.isUserUnlocked) {
             waitingForUnlock = true
-            registerReceiver(unlocked, android.content.IntentFilter(android.content.Intent.ACTION_USER_UNLOCKED), RECEIVER_NOT_EXPORTED)
+            androidx.core.content.ContextCompat.registerReceiver(
+                this,
+                unlocked,
+                android.content.IntentFilter(android.content.Intent.ACTION_USER_UNLOCKED),
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
             if (users.isUserUnlocked) recreate()
             return
         }
         AppCache.start(this)
         homeDepth = AppOrder.savedHomeStart(this).depth
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        launched = savedInstanceState?.getParcelable("launched", ComponentName::class.java)
+        launched = savedInstanceState?.let { androidx.core.os.BundleCompat.getParcelable(it, "launched", ComponentName::class.java) }
         if (savedInstanceState != null && launched != null) {
             val depth = savedInstanceState.getString("depth")?.let { runCatching { Depth.valueOf(it) }.getOrNull() } ?: homeDepth
             space = Space(depth = depth)
@@ -118,7 +123,9 @@ class LauncherActivity : ComponentActivity() {
             show(WindowInsetsCompat.Type.statusBars())
             show(WindowInsetsCompat.Type.navigationBars())
         }
-        window.isNavigationBarContrastEnforced = false
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            window.isNavigationBarContrastEnforced = false
+        }
         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(
             org.honeycomb.launcher.design.Native.scheme(this).let {
                 org.honeycomb.launcher.design.Native.ground(it, org.honeycomb.launcher.design.Native.isDark(this))
@@ -521,8 +528,8 @@ class LauncherActivity : ComponentActivity() {
         val options = bounds?.let {
             runCatching { ActivityOptions.makeScaleUpAnimation(window.decorView, it.left, it.top, it.width(), it.height()) }.getOrNull()
         } ?: ActivityOptions.makeBasic()
-        if (component.packageName == packageName) {
-            options.setSplashScreenStyle(android.window.SplashScreen.SPLASH_SCREEN_STYLE_SOLID_COLOR)
+        if (android.os.Build.VERSION.SDK_INT >= 33 && component.packageName == packageName) {
+            Api33SplashOptions.applySolid(options)
         }
         val app = android.content.Intent.makeMainActivity(component).apply {
             addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)

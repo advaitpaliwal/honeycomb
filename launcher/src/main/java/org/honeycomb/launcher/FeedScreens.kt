@@ -349,7 +349,12 @@ class FeedsActivity : ComponentActivity() {
         val info = packageManager.getApplicationInfo(pkg, 0)
         @Suppress("DEPRECATION")
         val legacyGame = (info.flags and android.content.pm.ApplicationInfo.FLAG_IS_GAME) != 0
-        if (legacyGame && info.category == android.content.pm.ApplicationInfo.CATEGORY_UNDEFINED) 0 else info.category
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            val cat = Api26AppCategory.of(info)
+            if (legacyGame && cat == android.content.pm.ApplicationInfo.CATEGORY_UNDEFINED) 0 else cat
+        } else {
+            if (legacyGame) 0 else -1
+        }
     }.getOrDefault(-1)
 
     /**
@@ -366,7 +371,9 @@ class FeedsActivity : ComponentActivity() {
         runCatching {
             val la = getSystemService(LauncherApps::class.java)
             if (la != null) {
-                for (profile in la.profiles) {
+                val profiles = if (android.os.Build.VERSION.SDK_INT >= 26) Api26LauncherProfiles.of(la)
+                else getSystemService(android.os.UserManager::class.java)?.userProfiles.orEmpty()
+                for (profile in profiles) {
                     for (act in la.getActivityList(null, profile)) {
                         val pkg = act.applicationInfo.packageName
                         if (pkg == packageName || pkg in PROTECTED_PACKAGES || pkg in map) continue
@@ -1190,14 +1197,27 @@ class BlockTileService : android.service.quicksettings.TileService() {
         }
     }
 
+    @android.annotation.SuppressLint("StartActivityAndCollapseDeprecated")
     override fun onClick() {
         super.onClick()
         val intent = Intent(this, FeedsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (android.os.Build.VERSION.SDK_INT >= 34) {
+            Api34TileLaunch.start(this, intent)
+        } else {
+            @Suppress("DEPRECATION")
+            startActivityAndCollapse(intent)
+        }
+    }
+}
+
+@androidx.annotation.RequiresApi(34)
+private object Api34TileLaunch {
+    fun start(tile: android.service.quicksettings.TileService, intent: Intent) {
         val pending = android.app.PendingIntent.getActivity(
-            this, 0, intent,
+            tile, 0, intent,
             android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
         )
-        startActivityAndCollapse(pending)
+        tile.startActivityAndCollapse(pending)
     }
 }
 
@@ -1209,7 +1229,7 @@ class HoneycombSettingsActivity : ComponentActivity() {
         super.onResume()
         AppUpdater.loadCached(this)
         val pending = pendingInstallPath
-        if (pending != null && packageManager.canRequestPackageInstalls()) {
+        if (pending != null && AppUpdater.canInstallPackages(this)) {
             pendingInstallPath = null
             AppUpdater.launchInstaller(this, pending)
         }
@@ -1234,7 +1254,7 @@ class HoneycombSettingsActivity : ComponentActivity() {
                             is UpdateState.Available -> {
                                 if (AppUpdater.downloadAndInstall(this@HoneycombSettingsActivity, s.release)) {
                                     val ready = AppUpdater.state.value as? UpdateState.ReadyToInstall
-                                    if (ready != null && !packageManager.canRequestPackageInstalls()) {
+                                    if (ready != null && !AppUpdater.canInstallPackages(this@HoneycombSettingsActivity)) {
                                         pendingInstallPath = ready.apkPath
                                     }
                                 }
@@ -1412,7 +1432,7 @@ class HoneycombSettingsActivity : ComponentActivity() {
                                     is UpdateState.Available -> scope.launch {
                                         if (AppUpdater.downloadAndInstall(this@HoneycombSettingsActivity, s.release)) {
                                             val ready = AppUpdater.state.value as? UpdateState.ReadyToInstall
-                                            if (ready != null && !packageManager.canRequestPackageInstalls()) {
+                                            if (ready != null && !AppUpdater.canInstallPackages(this@HoneycombSettingsActivity)) {
                                                 pendingInstallPath = ready.apkPath
                                             }
                                         }
@@ -1428,7 +1448,7 @@ class HoneycombSettingsActivity : ComponentActivity() {
                                             if (rel != null) {
                                                 if (AppUpdater.downloadAndInstall(this@HoneycombSettingsActivity, rel)) {
                                                     val ready = AppUpdater.state.value as? UpdateState.ReadyToInstall
-                                                    if (ready != null && !packageManager.canRequestPackageInstalls()) {
+                                                    if (ready != null && !AppUpdater.canInstallPackages(this@HoneycombSettingsActivity)) {
                                                         pendingInstallPath = ready.apkPath
                                                     }
                                                 }
@@ -1467,9 +1487,7 @@ private fun IconPackPickerScreen(
         packs.associate { info ->
             val bmp = runCatching {
                 val d = pm.getApplicationIcon(info.packageName)
-                circleIcon(d, px, planIcon(d), null).let {
-                    it.copy(android.graphics.Bitmap.Config.HARDWARE, false) ?: it
-                }.asImageBitmap()
+                circleIcon(d, px, planIcon(d), null).let { toHardwareBitmapIfSupported(it) }.asImageBitmap()
             }.getOrNull()
             info.packageName to bmp
         }

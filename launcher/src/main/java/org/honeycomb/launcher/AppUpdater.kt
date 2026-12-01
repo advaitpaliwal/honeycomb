@@ -200,6 +200,10 @@ object AppUpdater {
         }
     }
 
+    /** True when the app is allowed to launch Android's APK installer (always true below Android 8.0 / API 26). */
+    fun canInstallPackages(ctx: Context): Boolean =
+        android.os.Build.VERSION.SDK_INT < 26 || ctx.packageManager.canRequestPackageInstalls()
+
     /**
      * Launches Android's package installer for [apkPath].
      * Returns `true` if the install sheet was launched, or `false` if we redirected the user to
@@ -212,7 +216,7 @@ object AppUpdater {
             _state.value = if (rel != null) UpdateState.Available(rel) else UpdateState.Idle
             return false
         }
-        if (!ctx.packageManager.canRequestPackageInstalls()) {
+        if (android.os.Build.VERSION.SDK_INT >= 26 && !ctx.packageManager.canRequestPackageInstalls()) {
             val allow = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}"))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             runCatching { ctx.startActivity(allow) }

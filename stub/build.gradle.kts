@@ -6,7 +6,7 @@ android {
     compileSdk { version = release(37) { minorApiLevel = 2 } }
     defaultConfig {
         applicationId = "com.example.livestub" // outside org.honeycomb., which the grid hides (isInternal)
-        minSdk = 34
+        minSdk = 24
         targetSdk = 36
     }
     compileOptions {

@@ -157,7 +157,8 @@ object Motion {
     fun reduceMotion(ctx: Context): Boolean = snaps(animatorDurationScale(ctx))
 
     /** The same setting read from the animator system, for code without a context. */
-    fun reduceMotion(): Boolean = !android.animation.ValueAnimator.areAnimatorsEnabled()
+    fun reduceMotion(): Boolean =
+        android.os.Build.VERSION.SDK_INT >= 26 && !android.animation.ValueAnimator.areAnimatorsEnabled()
 
     /** [spec], or a snap when motion is reduced. */
     fun <T> orSnap(reduce: Boolean, spec: () -> androidx.compose.animation.core.FiniteAnimationSpec<T>): androidx.compose.animation.core.FiniteAnimationSpec<T> =
@@ -209,6 +210,16 @@ fun GraphicsLayerScope.look(l: Motion.Look, transformOrigin: androidx.compose.ui
 
 /** A blur of [amount] (fraction of [Motion.BLUR]) across this layer, or none at all when it is sharp. */
 fun GraphicsLayerScope.blur(amount: Float) {
+    if (android.os.Build.VERSION.SDK_INT < 31) {
+        renderEffect = null
+        return
+    }
     val px = amount * Motion.BLUR * size.width
-    renderEffect = if (px >= 0.5f) android.graphics.RenderEffect.createBlurEffect(px, px, android.graphics.Shader.TileMode.CLAMP).asComposeRenderEffect() else null
+    renderEffect = if (px >= 0.5f) Api31Blur.blurEffect(px) else null
+}
+
+@androidx.annotation.RequiresApi(31)
+private object Api31Blur {
+    fun blurEffect(px: Float): androidx.compose.ui.graphics.RenderEffect =
+        android.graphics.RenderEffect.createBlurEffect(px, px, android.graphics.Shader.TileMode.CLAMP).asComposeRenderEffect()
 }

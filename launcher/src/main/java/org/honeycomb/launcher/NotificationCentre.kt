@@ -112,7 +112,16 @@ fun NotificationCentre(onEnd: (Boolean) -> Unit) {
             BlurredFace(opacity = 0.32f)
             Frame { LongLook(looked, icons[looked.pkg], ms, onClose = { look = null }, onOpen = { look = null; open(ctx, looked) },
                 onDismiss = { look = null; runCatching { MediaListener.Defaults.live?.cancelNotification(looked.key) } },
-                onMute = { look = null; runCatching { MediaListener.Defaults.live?.snoozeNotification(looked.key, MUTE_MS) } }) }
+                onMute = {
+                    look = null
+                    runCatching {
+                        val listener = MediaListener.Defaults.live
+                        if (listener != null) {
+                            if (android.os.Build.VERSION.SDK_INT >= 26) Api26Snooze.snooze(listener, looked.key, MUTE_MS)
+                            else listener.cancelNotification(looked.key)
+                        }
+                    }
+                }) }
             return@Backdrop
         }
         if (list.isEmpty()) {
@@ -209,12 +218,18 @@ private fun squareIcon(ctx: android.content.Context, pkg: String, px: Int = 144)
     val d = ctx.packageManager.getApplicationIcon(pkg)
     val b = android.graphics.Bitmap.createBitmap(px, px, android.graphics.Bitmap.Config.ARGB_8888)
     val c = android.graphics.Canvas(b)
-    if (d is android.graphics.drawable.AdaptiveIconDrawable) {
-        val e = px / 4
-        listOfNotNull(d.background, d.foreground).forEach { l -> l.setBounds(-e, -e, px + e, px + e); l.draw(c) }
-    } else { d.setBounds(0, 0, px, px); d.draw(c) }
+    if (android.os.Build.VERSION.SDK_INT < 26 || !Api26AdaptiveIcon.drawSquareIfAdaptive(d, c, px)) {
+        d.setBounds(0, 0, px, px); d.draw(c)
+    }
     b.asImageBitmap()
 }.getOrNull()
+
+@androidx.annotation.RequiresApi(26)
+private object Api26Snooze {
+    fun snooze(listener: android.service.notification.NotificationListenerService, key: String, durationMs: Long) {
+        listener.snoozeNotification(key, durationMs)
+    }
+}
 
 /** A tap opens what the notification points at, then lets it go as the shade does. */
 private fun open(ctx: android.content.Context, n: Note) {

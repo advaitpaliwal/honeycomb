@@ -202,7 +202,7 @@ fun SmartStack(
                 ws.associate { w ->
                     val info = mgr.getAppWidgetInfo(w.id)
                     val rows = Widgets.customRows(ctx, w.id)
-                        ?: info?.let { defaultWidgetRows(it.targetCellHeight, it.minHeight, realDensity) }
+                        ?: info?.let { defaultWidgetRows(Widgets.targetCellHeightCompat(it), it.minHeight, realDensity) }
                         ?: 2
                     w.id to (if (info != null) portraitWidgetHeightPx(rows, realDensity) else fallback)
                 }
@@ -396,7 +396,10 @@ private fun tellSize(ctx: android.content.Context, appWidgetId: Int, wPx: Int, h
         putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, wDp.toInt())
         putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, hDp.toInt())
         putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, hDp.toInt())
-        putParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES, sizes)
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            @Suppress("InlinedApi")
+            putParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES, sizes)
+        }
     }
     mgr.updateAppWidgetOptions(appWidgetId, opts)
 }

@@ -8,18 +8,23 @@ import android.app.Person
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.ComponentName
+import android.content.ContentUris
 import android.content.Context
+import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Parcelable
 import android.os.PowerManager
 import android.os.Process
+import android.provider.CalendarContract
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import java.time.DayOfWeek
@@ -77,6 +82,7 @@ private const val W_CALENDAR = 0.75
 private const val W_CONTEXT = 1.25
 private const val W_ONLINE = 1.75
 private const val W_NOTIF = 2.6
+private const val W_REFERRAL = 3.1
 private const val W_LIVE = 2.5
 private const val W_MEDIA_ACTIVE = 1.4
 private const val W_FATIGUE = 1.15
@@ -258,10 +264,12 @@ data class DeviceContext(
 }
 
 /**
- * One unread notification signal weighted by:
+ * One unread notification (or live calendar event) signal weighted by:
  *  - [importanceWeight]: Android system importance + conversation/priority status + userSentiment + reply action + category
  *  - [messageCount]: unread messages bundled inside MessagingStyle / Notification.number
  *  - [utility]: learned per-app open-vs-dismiss probability from NotificationListenerService outcomes
+ *  - [title] / [text]: full notification content used for semantic spam/action classification & cross-app referral detection
+ *  - [mentionedPkgs]: installed apps explicitly referenced inside this notification's text or deep links
  */
 data class NotifSignal(
     val pkg: String,
@@ -270,7 +278,154 @@ data class NotifSignal(
     val utility: Double = 1.0,
     val importanceWeight: Double = 1.0,
     val messageCount: Int = 1,
+    val title: String = "",
+    val text: String = "",
+    val mentionedPkgs: List<String> = emptyList(),
 )
+
+private val GENERIC_SINGLE_WORD_LABELS = setOf(
+    "phone", "clock", "files", "notes", "mail", "home", "play", "music", "video", "news",
+    "book", "books", "camera", "photos", "photo", "settings", "contacts", "messages", "message",
+    "calendar", "weather", "health", "watch", "store", "drive", "meet", "docs", "sheets",
+    "chat", "maps", "search", "voice", "wallet", "games", "radio", "notes", "tasks", "translate",
+    "recorder", "gallery", "browser", "downloads", "calculator", "compass", "tips", "support",
+    "phone", "work", "life", "free", "live", "plus", "lite", "mini", "core", "sync", "link",
+)
+
+private val PROMO_PHRASES = listOf(
+    "unsubscribe", "% off", "percent off", "promo code", "limited time", "flash sale",
+    "shop now", "free delivery", "free shipping", "deal of the day", "people you may know",
+    "recommended for you", "trending now", "weekly digest", "daily digest", "sponsored",
+    "claim your", "earn up to", "special offer", "exclusive offer", "save up to",
+    "don't miss out", "hurry,", "ends tonight", "order now", "new arrivals", "price drop",
+)
+
+private val ACTION_PHRASES = listOf(
+    "verification code", "security code", "one-time", "passcode", "login code", "sign-in code",
+    "arriving in", "arriving now", "is here", "is outside", "picked up your", "has been delivered",
+    "sent you", "paid you", "requested $", "invited you", "shared a", "shared with you",
+    "starts in", "starting now", "starting soon", "boarding now", "gate ", "missed call",
+    "new voicemail", "tagged you", "mentioned you", "replied to", "needs your approval",
+)
+
+private val OTP_REGEX = Regex("\\b\\d{4,8}\\b")
+private val URL_REGEX = Regex("https?://[^\\s<>\"'\\)\\]]+", RegexOption.IGNORE_CASE)
+private val NON_ALNUM_REGEX = Regex("[^a-z0-9\\s]+")
+private val WHITESPACE_REGEX = Regex("\\s+")
+
+/**
+ * Classifies notification text for real-world urgency vs commercial spam:
+ *  - Promo/marketing copy masquerading as IMPORTANCE_DEFAULT -> 0.16x
+ *  - Actionable real-life intent (arrivals, money sent, invites, 2FA, meeting starts) -> 1.38x
+ */
+internal fun notifContentMultiplier(title: String, text: String): Double {
+    val combined = "$title $text".trim().lowercase()
+    if (combined.isEmpty()) return 1.0
+    if (PROMO_PHRASES.any { it in combined }) return 0.16
+    if (ACTION_PHRASES.any { it in combined }) return 1.38
+    return 1.0
+}
+
+/** Detects whether a notification carries an active OTP / 2FA verification code. */
+internal fun isOtpNotification(title: String, text: String): Boolean {
+    val combined = "$title $text".lowercase()
+    if (!OTP_REGEX.containsMatchIn(combined)) return false
+    return "code" in combined || "otp" in combined || "verif" in combined ||
+        "passcode" in combined || "2fa" in combined || "authenticate" in combined ||
+        "sign in" in combined || "log in" in combined
+}
+
+/**
+ * Dynamically matches installed app names mentioned inside notification or calendar text
+ * (zero hardcoded app list — matches directly against the owner's actual installed app labels).
+ * Example: 3 WhatsApp messages saying "check Partiful" or "just sent on Venmo" return [com.partiful.app, com.venmo].
+ */
+internal fun extractMentionedPackages(
+    text: String,
+    sourcePkg: String,
+    installedLabels: Map<String, String>,
+    selfPkg: String = "",
+): List<String> {
+    if (text.isBlank() || installedLabels.isEmpty()) return emptyList()
+    val normText = " " + NON_ALNUM_REGEX.matcher(text.lowercase()).replaceAll(" ")
+        .replace(WHITESPACE_REGEX, " ").trim() + " "
+    if (normText.length < 4) return emptyList()
+    val compactText = normText.replace(" ", "")
+
+    val matched = LinkedHashSet<String>()
+    for ((pkg, rawLabel) in installedLabels) {
+        if (pkg.isEmpty() || pkg == sourcePkg || pkg == selfPkg) continue
+        val normLabel = NON_ALNUM_REGEX.matcher(rawLabel.lowercase()).replaceAll(" ")
+            .replace(WHITESPACE_REGEX, " ").trim()
+        if (normLabel.isEmpty()) continue
+        val words = normLabel.split(' ')
+        if (words.size == 1) {
+            val w = words[0]
+            if (w.length < 4 || w in GENERIC_SINGLE_WORD_LABELS) continue
+            if (" $w " in normText) {
+                matched.add(pkg)
+            }
+        } else {
+            // Multi-word app name (e.g. "Google Maps", "Cash App", "Apple Music", "Uber Eats")
+            if (" $normLabel " in normText) {
+                matched.add(pkg)
+                continue
+            }
+            val compactLabel = normLabel.replace(" ", "")
+            if (compactLabel.length >= 6 && compactLabel in compactText) {
+                matched.add(pkg)
+                continue
+            }
+            // Distinctive brand first/last token (e.g. "Venmo" in "Venmo Pay", "Partiful" in "Partiful Events")
+            val distinctive = words.firstOrNull { it.length >= 5 && it !in GENERIC_SINGLE_WORD_LABELS && it != "google" && it != "apple" && it != "microsoft" && it != "amazon" && it != "mobile" && it != "android" }
+            if (distinctive != null && " $distinctive " in normText) {
+                matched.add(pkg)
+            }
+        }
+    }
+    return matched.toList()
+}
+
+private val GENERIC_BROWSERS = setOf(
+    "com.android.chrome",
+    "com.chrome.beta",
+    "com.chrome.dev",
+    "com.chrome.canary",
+    "org.mozilla.firefox",
+    "org.mozilla.firefox_beta",
+    "com.brave.browser",
+    "com.microsoft.emmx",
+    "com.sec.android.app.sbrowser",
+    "com.opera.browser",
+    "com.duckduckgo.mobile.android",
+    "com.vivaldi.browser",
+    "app.vanadium.browser",
+)
+
+/**
+ * Resolves any URLs embedded in notification or calendar text to the exact installed native app
+ * that handles that domain via Android's PackageManager (zero hardcoded URL table!).
+ */
+private fun resolveUrlPackages(ctx: Context, text: String, sourcePkg: String): List<String> {
+    if (text.isBlank() || "http" !in text.lowercase()) return emptyList()
+    val pm = ctx.packageManager
+    val self = ctx.packageName
+    val out = LinkedHashSet<String>()
+    for (m in URL_REGEX.findAll(text).take(3)) {
+        val rawUrl = m.value.trimEnd('.', ',', ';', '!', '?')
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(rawUrl))
+            val handlers = pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+            for (ri in handlers) {
+                val p = ri.activityInfo?.packageName ?: continue
+                if (p != self && p != sourcePkg && p !in GENERIC_BROWSERS) {
+                    out.add(p)
+                }
+            }
+        }
+    }
+    return out.toList()
+}
 
 /**
  * Zero-hardcoding importance weight for a single Android notification using NotificationListenerService.Ranking
@@ -394,6 +549,7 @@ fun rankContextualPackages(
     fatigue: Map<String, FatigueState> = emptyMap(),
     installedPackages: List<String> = emptyList(),
     banditStats: Map<String, BanditStats> = emptyMap(),
+    installedLabels: Map<String, String> = emptyMap(),
 ): ContextualRanking {
     val ln2 = ln(2.0)
     val sorted = events
@@ -531,8 +687,9 @@ fun rankContextualPackages(
         }
     }
 
-    // Signal 5: Multi-signal passive device + moment context log-lift (both positive AND negative lift!)
-    val contextLift = HashMap<String, Double>()
+    // Signal 5: Multi-signal passive device + moment context log-lift (shrunk mean so correlated buckets don't double-count!)
+    val contextLiftSum = HashMap<String, Double>()
+    val contextLiftHits = HashMap<String, Int>()
     val activeBuckets = ctx.activeBuckets(nowMs, zoneId)
     val globalTotals = HashMap<String, Int>()
     var grandTotal = 0
@@ -552,13 +709,19 @@ fun rankContextualPackages(
             for ((pkg, c) in bMap) {
                 if (pkg == selfPkg || c <= 0) continue
                 candidates.add(pkg)
-                val pGivenC = (c + 0.5) / (bTotal + 3.0)
-                val pGlobal = ((globalTotals[pkg] ?: 0) + 0.5) / (grandTotal + 3.0)
-                // Allow modest negative lift too when an app strongly belongs to another context
-                val lift = ln(pGivenC / pGlobal).coerceIn(-0.6, 2.2)
-                contextLift.merge(pkg, lift, Double::plus)
+                val pGivenC = (c + 1.0) / (bTotal + 6.0)
+                val pGlobal = ((globalTotals[pkg] ?: 0) + 1.0) / (grandTotal + 6.0)
+                val lift = ln(pGivenC / pGlobal).coerceIn(-0.6, 2.0)
+                contextLiftSum.merge(pkg, lift, Double::plus)
+                contextLiftHits.merge(pkg, 1, Int::plus)
             }
         }
+    }
+    val contextLift = HashMap<String, Double>(contextLiftSum.size)
+    for ((pkg, sum) in contextLiftSum) {
+        val hits = (contextLiftHits[pkg] ?: 1).coerceAtLeast(1)
+        // Dampen by sqrt(hits) so 20 overlapping Home+WiFi+Time buckets reinforce cleanly without exploding variance
+        contextLift[pkg] = sum / sqrt(hits.toDouble())
     }
 
     // Signal 6: Real-time online logistic model P(tap | pkg, activeBuckets) from positive taps + skipped impressions
@@ -581,8 +744,9 @@ fun rankContextualPackages(
         }
     }
 
-    // Signal 7: Importance- & volume-weighted unread notifications + active ongoing Live Activities
+    // Signal 7: Content-aware unread notifications + Cross-App Notification Referrals + Live Activities
     val notifMass = HashMap<String, Double>()
+    val referralMass = HashMap<String, Double>()
     val liveAct = HashMap<String, Double>()
     for (n in activeNotifications) {
         if (n.pkg.isEmpty() || n.pkg == selfPkg || n.postedAtMs > nowMs + 60_000L) continue
@@ -590,7 +754,8 @@ fun rankContextualPackages(
         if (n.isLiveActivity) {
             liveAct[n.pkg] = 1.0
         } else {
-            val imp = n.importanceWeight.coerceIn(0.0, 3.0)
+            val contentMult = notifContentMultiplier(n.title, n.text)
+            val imp = (n.importanceWeight * contentMult).coerceIn(0.0, 3.5)
             if (imp <= 0.0) continue
             val age = (nowMs - n.postedAtMs).coerceAtLeast(0L).toDouble()
             val (halfLife, maxAge) = when {
@@ -601,8 +766,41 @@ fun rankContextualPackages(
             if (age <= maxAge) {
                 val countBoost = 1.0 + ln(n.messageCount.coerceIn(1, 25).toDouble()) * 0.75
                 val util = n.utility.coerceIn(0.15, 1.5)
-                val mass = exp(-ln2 * age / halfLife) * imp * util * countBoost
+                val decay = exp(-ln2 * age / halfLife)
+                val mass = decay * imp * util * countBoost
                 notifMass.merge(n.pkg, mass, Double::plus)
+
+                // Cross-app referral signal: notifications talking about ANOTHER installed app
+                // (e.g. 3 WhatsApp/Messages alerts mentioning "Partiful" or "Venmo", or containing a deep link)
+                val allMentioned = LinkedHashSet<String>()
+                for (mPkg in n.mentionedPkgs) {
+                    if (mPkg.isNotEmpty() && mPkg != n.pkg && mPkg != selfPkg) allMentioned.add(mPkg)
+                }
+                if (installedLabels.isNotEmpty() && (n.title.isNotBlank() || n.text.isNotBlank())) {
+                    val combinedText = "${n.title} ${n.text}"
+                    for (mPkg in extractMentionedPackages(combinedText, n.pkg, installedLabels, selfPkg)) {
+                        allMentioned.add(mPkg)
+                    }
+                }
+                if (allMentioned.isNotEmpty()) {
+                    // Promo spam should not generate strong referrals; real messages / calendar events should!
+                    val refWeight = decay * imp.coerceAtLeast(0.6) * contentMult.coerceAtLeast(0.25) *
+                        (1.0 + ln(n.messageCount.coerceIn(1, 10).toDouble()) * 0.4)
+                    for (targetPkg in allMentioned) {
+                        candidates.add(targetPkg)
+                        referralMass.merge(targetPkg, refWeight, Double::plus)
+                    }
+                }
+
+                // OTP / 2FA code boost: if a fresh (<3 min) verification code just arrived, boost the app
+                // the user was JUST in so switching right back to enter the code is 1 tap!
+                if (age <= 3 * 60_000L && isOtpNotification(n.title, n.text)) {
+                    val caller = lastEv?.takeIf { it.pkg != n.pkg && (nowMs - it.timestampMs) <= 4 * 60_000L }?.pkg
+                    if (caller != null) {
+                        candidates.add(caller)
+                        referralMass.merge(caller, decay * 2.2, Double::plus)
+                    }
+                }
             }
         }
     }
@@ -639,6 +837,7 @@ fun rankContextualPackages(
         val sFatigue = if (decayedFatigue > 0.0) ln(1.0 + decayedFatigue) else 0.0
         val notifAttenuation = 1.0 / (1.0 + decayedFatigue * 0.95)
         val sNotif = ln(1.0 + (notifMass[pkg] ?: 0.0) * 1.15).coerceAtMost(3.2) * notifAttenuation
+        val sReferral = ln(1.0 + (referralMass[pkg] ?: 0.0) * 1.6).coerceAtMost(3.6) * notifAttenuation
         val sLive = liveAct[pkg] ?: 0.0
         val sMedia = if (pkg == activeMedia) 1.0 else 0.0
         val sFallback = if (maxFallback > 0 && sorted.isEmpty()) {
@@ -657,6 +856,7 @@ fun rankContextualPackages(
             W_CONTEXT * sCtx +
             W_ONLINE * sOnline +
             W_NOTIF * sNotif +
+            W_REFERRAL * sReferral +
             W_LIVE * sLive +
             W_MEDIA_ACTIVE * sMedia +
             sFallback -
@@ -1051,22 +1251,23 @@ private fun readActiveNotifSignals(ctx: Context): List<NotifSignal> = runCatchin
 
         val hasRanking = rankingMap?.getRanking(sbn.key, ranking) == true
         val importance = if (hasRanking) ranking.importance else NotificationManager.IMPORTANCE_DEFAULT
-        val isConversation = hasRanking && ranking.isConversation
-        val isImportantConversation = hasRanking && (ranking.channel?.isImportantConversation == true)
-        val sentiment = if (hasRanking) ranking.userSentiment else NotificationListenerService.Ranking.USER_SENTIMENT_NEUTRAL
+        val isConversation = Build.VERSION.SDK_INT >= 31 && hasRanking && Api31Ranking.isConversation(ranking)
+        val isImportantConversation = Build.VERSION.SDK_INT >= 30 && hasRanking && Api30Ranking.isImportantConversation(ranking)
+        val sentiment = if (Build.VERSION.SDK_INT >= 28 && hasRanking) Api28Ranking.userSentiment(ranking) else 0
         val isAmbient = hasRanking && ranking.isAmbient
-        val hasSmartReplies = hasRanking && ranking.smartReplies.isNotEmpty()
+        val hasSmartReplies = Build.VERSION.SDK_INT >= 29 && hasRanking && Api29Ranking.hasSmartReplies(ranking)
         val hasDirectReply = n.actions?.any { !it.remoteInputs.isNullOrEmpty() } == true
 
         val msgArray = if (Build.VERSION.SDK_INT >= 33) {
-            extras?.getParcelableArray(Notification.EXTRA_MESSAGES, Parcelable::class.java)
+            Api33NotifExtras.messages(extras)
         } else {
             @Suppress("DEPRECATION")
             extras?.getParcelableArray(Notification.EXTRA_MESSAGES)
         }
         val peopleList = if (Build.VERSION.SDK_INT >= 33) {
-            extras?.getParcelableArrayList(Notification.EXTRA_PEOPLE_LIST, Person::class.java)
+            Api33NotifExtras.people(extras)
         } else null
+        @Suppress("InlinedApi")
         val hasPerson = !peopleList.isNullOrEmpty() ||
             extras?.containsKey(Notification.EXTRA_MESSAGING_PERSON) == true ||
             !msgArray.isNullOrEmpty()
@@ -1210,9 +1411,48 @@ fun recordLaunch(
 }
 
 private fun usageGranted(ctx: Context): Boolean {
-    val ops = ctx.getSystemService(AppOpsManager::class.java)
-    return ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.packageName) ==
+    val ops = ctx.getSystemService(AppOpsManager::class.java) ?: return false
+    val mode = if (Build.VERSION.SDK_INT >= 29) {
+        Api29AppOps.check(ops, AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.packageName)
+    } else {
+        @Suppress("DEPRECATION")
+        ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.packageName)
+    }
+    return mode ==
         AppOpsManager.MODE_ALLOWED
+}
+
+@androidx.annotation.RequiresApi(28)
+private object Api28Ranking {
+    fun userSentiment(r: NotificationListenerService.Ranking): Int = r.userSentiment
+}
+
+@androidx.annotation.RequiresApi(29)
+private object Api29Ranking {
+    fun hasSmartReplies(r: NotificationListenerService.Ranking): Boolean = r.smartReplies.isNotEmpty()
+}
+
+@androidx.annotation.RequiresApi(29)
+internal object Api29AppOps {
+    fun check(ops: AppOpsManager, op: String, uid: Int, pkg: String): Int = ops.unsafeCheckOpNoThrow(op, uid, pkg)
+}
+
+@androidx.annotation.RequiresApi(30)
+private object Api30Ranking {
+    fun isImportantConversation(r: NotificationListenerService.Ranking): Boolean = r.channel?.isImportantConversation == true
+}
+
+@androidx.annotation.RequiresApi(31)
+private object Api31Ranking {
+    fun isConversation(r: NotificationListenerService.Ranking): Boolean = r.isConversation
+}
+
+@androidx.annotation.RequiresApi(33)
+private object Api33NotifExtras {
+    fun messages(extras: android.os.Bundle?): Array<Parcelable>? =
+        extras?.getParcelableArray(Notification.EXTRA_MESSAGES, Parcelable::class.java)
+    fun people(extras: android.os.Bundle?): java.util.ArrayList<Person>? =
+        extras?.getParcelableArrayList(Notification.EXTRA_PEOPLE_LIST, Person::class.java)
 }
 
 /**

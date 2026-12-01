@@ -183,4 +183,5 @@ object DragOwners {
 }
 
 /** The Audio output tile's action, kept from the earlier tile: Android's volume panel, which lists the outputs. */
-fun openOutput(ctx: Context) = Device.open(ctx, Settings.Panel.ACTION_VOLUME)
+@Suppress("InlinedApi")
+fun openOutput(ctx: Context) = Device.open(ctx, Settings.Panel.ACTION_VOLUME, Settings.ACTION_SOUND_SETTINGS)

@@ -219,7 +219,12 @@ object FeedSwitches {
             val info = ctx.packageManager.getApplicationInfo(pkg, 0)
             @Suppress("DEPRECATION")
             val isLegacyGame = (info.flags and android.content.pm.ApplicationInfo.FLAG_IS_GAME) != 0
-            if (isLegacyGame && info.category == android.content.pm.ApplicationInfo.CATEGORY_UNDEFINED) 0 else info.category
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                val cat = Api26AppCategory.of(info)
+                if (isLegacyGame && cat == android.content.pm.ApplicationInfo.CATEGORY_UNDEFINED) 0 else cat
+            } else {
+                if (isLegacyGame) 0 else -1
+            }
         }.getOrDefault(-1)
         return enabled.any { cat ->
             matchesAppCategory(pkg, androidCat, cat, appCategoryExcluded(ctx, cat.id), appCategoryAdded(ctx, cat.id))
@@ -268,4 +273,9 @@ object FeedSwitches {
         val on = base.features.filter { featureBlocked(ctx, base.packageName, it) }.map { it.id }.toSet()
         return effectiveRule(base, on)
     }
+}
+
+@androidx.annotation.RequiresApi(26)
+internal object Api26AppCategory {
+    fun of(info: android.content.pm.ApplicationInfo): Int = info.category
 }

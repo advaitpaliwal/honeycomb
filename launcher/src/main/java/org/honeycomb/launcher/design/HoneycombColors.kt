@@ -71,9 +71,9 @@ object Native {
         ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
 
     /** Android 14+ system contrast level in [-1.0, 1.0] (0.0 standard, 0.5 medium, 1.0 high). */
-    fun contrast(ctx: Context): Float = runCatching {
-        ctx.getSystemService(UiModeManager::class.java)?.contrast ?: 0f
-    }.getOrDefault(0f)
+    fun contrast(ctx: Context): Float = if (Build.VERSION.SDK_INT >= 34) {
+        runCatching { ctx.getSystemService(UiModeManager::class.java)?.contrast ?: 0f }.getOrDefault(0f)
+    } else 0f
 
     /** Whether launcher-scoped high-contrast Grayscale mode is turned on. */
     fun isGrayscale(ctx: Context): Boolean =

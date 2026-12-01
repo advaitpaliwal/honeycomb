@@ -211,9 +211,10 @@ internal fun Modifier.at(x: Float, y: Float) = this.offset(x.dp, y.dp)
 
 // ---- the ground ---------------------------------------------------------------------------------------------------
 
-/** Filter only the live face, including the area behind the system bars. */
+/** Filter only the live face, including the area behind the system bars (on Android 12+ where GPU blur is hardware-accelerated). */
 @Composable
 internal fun BoxScope.BlurredFace(opacity: Float) {
+    if (android.os.Build.VERSION.SDK_INT < 31) return
     val ctx = LocalContext.current
     val face = remember(ctx) { FaceKind.entries[FaceChoice.saved(ctx)] }
     val screen = LocalScreen.current

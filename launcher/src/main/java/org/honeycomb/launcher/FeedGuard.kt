@@ -123,9 +123,9 @@ class FeedGuard : AccessibilityService() {
         val appLabel = runCatching {
             packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
         }.getOrDefault(rule.label)
-        val pauseOpts = android.app.ActivityOptions.makeBasic()
-            .setSplashScreenStyle(android.window.SplashScreen.SPLASH_SCREEN_STYLE_SOLID_COLOR)
-            .toBundle()
+        val pauseOpts = android.app.ActivityOptions.makeBasic().apply {
+            if (android.os.Build.VERSION.SDK_INT >= 33) Api33SplashOptions.applySolid(this)
+        }.toBundle()
         startActivity(FeedPauseActivity.intent(this, pkg, appLabel), pauseOpts)
     }
 
@@ -426,7 +426,7 @@ class FeedGuard : AccessibilityService() {
     /** True when [node] or a descendant icon/tab reports selected, checked, or Compose "Selected" stateDescription. */
     private fun isNodeSelected(node: AccessibilityNodeInfo, depth: Int = 3): Boolean {
         if (node.isSelected || node.isChecked) return true
-        if (node.stateDescription?.toString()?.equals("selected", ignoreCase = true) == true) return true
+        if (android.os.Build.VERSION.SDK_INT >= 30 && Api30NodeState.isSelectedState(node)) return true
         if (depth <= 0) return false
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
@@ -537,4 +537,17 @@ object FeedPass {
     @Volatile var at = 0L
 
     fun grant(pkg: String) { this.pkg = pkg; at = SystemClock.uptimeMillis() }
+}
+
+@androidx.annotation.RequiresApi(30)
+private object Api30NodeState {
+    fun isSelectedState(node: AccessibilityNodeInfo): Boolean =
+        node.stateDescription?.toString()?.equals("selected", ignoreCase = true) == true
+}
+
+@androidx.annotation.RequiresApi(33)
+internal object Api33SplashOptions {
+    fun applySolid(options: android.app.ActivityOptions) {
+        options.setSplashScreenStyle(android.window.SplashScreen.SPLASH_SCREEN_STYLE_SOLID_COLOR)
+    }
 }

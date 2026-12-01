@@ -11,7 +11,7 @@
 
 [![Latest release](https://img.shields.io/github/v/release/advaitpaliwal/honeycomb?label=release&color=FF9F0A)](https://github.com/advaitpaliwal/honeycomb/releases/latest)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
-[![Android 14+](https://img.shields.io/badge/Android-14%2B-3DDC84?logo=android&logoColor=white)](#download)
+[![Android 7.0+](https://img.shields.io/badge/Android-7.0%2B-3DDC84?logo=android&logoColor=white)](#download)
 
 <img src="docs/images/face-stacked.png" width="150" alt="Stacked face: the hour over the minutes in tall digits">&nbsp;
 <img src="docs/images/face-split.png" width="150" alt="Split face: two colour fields with the hour over the minutes">&nbsp;
@@ -73,7 +73,7 @@ Honeycomb includes a built-in **Block** app right in your app grid (and in Contr
 
 ## Download
 
-**[Download the latest APK](https://github.com/advaitpaliwal/honeycomb/releases/latest)** (Android 14 or newer).
+**[Download the latest APK](https://github.com/advaitpaliwal/honeycomb/releases/latest)** (Android 7.0 or newer).
 
 ### Direct APK install & built-in updates
 1. On your phone, open the link above and tap `honeycomb-x.y.z.apk` under **Assets**.
@@ -132,8 +132,8 @@ Honeycomb is open source under Apache 2.0 with **no accounts, no tracking, and n
 
 ## FAQ
 
-**Why Android 14+ only?**
-Honeycomb uses modern Android 14–16 launcher, widget, and Live Update APIs without legacy shims.
+**Which Android versions are supported?**
+Android 7.0 (Nougat, API 24) through Android 16+. Modern features like Material You wallpaper colours, GPU backdrop blur, themed monochrome icons, and Android 16 Live Updates activate automatically on versions that support them, with clean fallbacks on older compact phones.
 
 **Does Block need a VPN or root?**
 No. **Honeycomb Block** runs locally using Android's Accessibility service when you turn it on, so your VPN slot stays free.

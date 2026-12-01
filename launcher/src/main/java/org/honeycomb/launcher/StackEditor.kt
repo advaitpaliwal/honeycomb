@@ -72,7 +72,7 @@ fun StackEditor(widgets: List<Int>, onAdd: (AppWidgetProviderInfo) -> Unit, onCl
                             val name = info.loadLabel(ctx.packageManager)
                             val icon = remember(id) { runCatching { info.loadIcon(ctx, 0)?.toBitmap()?.asImageBitmap() }.getOrNull() }
                             val realDensity = ctx.resources.displayMetrics.density
-                            val curRows = Widgets.customRows(ctx, id) ?: defaultWidgetRows(info.targetCellHeight, info.minHeight, realDensity)
+                            val curRows = Widgets.customRows(ctx, id) ?: defaultWidgetRows(Widgets.targetCellHeightCompat(info), info.minHeight, realDensity)
                             Row(name, Modifier.testTag("edit-widget-$id"), subtitle = "${appName(ctx, info.provider.packageName)} · ${curRows}x height",
                                 leading = icon?.let { { Image(it, null, Modifier.fillMaxSize(), colorFilter = HoneycombColors.iconColorFilter) } },
                                 below = {

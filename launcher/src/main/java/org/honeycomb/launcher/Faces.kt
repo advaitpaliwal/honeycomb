@@ -197,7 +197,8 @@ internal fun AtBaseline(text: String, style: TextStyle, baseline: Dp, modifier: 
  * the phone's font. Each run of digits is drawn as its outline, scaled by one factor in both directions, never squeezed.
  */
 private fun watchDigits(ctx: android.content.Context): android.graphics.Typeface = watchTypeface
-    ?: ctx.resources.getFont(R.font.watch_digits).also { watchTypeface = it }
+    ?: (androidx.core.content.res.ResourcesCompat.getFont(ctx, R.font.watch_digits) ?: android.graphics.Typeface.DEFAULT_BOLD)
+        .also { watchTypeface = it }
 private var watchTypeface: android.graphics.Typeface? = null
 
 /** The digits' tracking, in ems: the mockup sets the condensed digits 4 units tighter at 150 (watch-screen.html, gen2.py). */
@@ -558,8 +559,15 @@ val ClassicLayoutKey = androidx.compose.ui.semantics.SemanticsPropertyKey<Classi
 private fun displayCorner(): Float {
     val ctx = LocalContext.current
     return remember(ctx) {
-        runCatching { ctx.display?.getRoundedCorner(android.view.RoundedCorner.POSITION_TOP_LEFT)?.radius?.toFloat() }.getOrNull() ?: 0f
+        if (android.os.Build.VERSION.SDK_INT >= 31) Api31DisplayCorner.topLeftRadius(ctx) else 0f
     }
+}
+
+@androidx.annotation.RequiresApi(31)
+private object Api31DisplayCorner {
+    fun topLeftRadius(ctx: android.content.Context): Float = runCatching {
+        ctx.display?.getRoundedCorner(android.view.RoundedCorner.POSITION_TOP_LEFT)?.radius?.toFloat()
+    }.getOrNull() ?: 0f
 }
 
 @Composable

@@ -108,6 +108,7 @@ object Quiet {
     /** The policy's numbers, kept apart from NotificationManager.Policy so a unit test can read them. */
     data class Rules(val categories: Int, val callSenders: Int, val messageSenders: Int, val suppressed: Int, val conversations: Int)
 
+    @Suppress("InlinedApi")
     fun rules(callMode: CallMode, repeatCallers: Boolean = true) = Rules(
         categories = NotificationManager.Policy.PRIORITY_CATEGORY_ALARMS or
             NotificationManager.Policy.PRIORITY_CATEGORY_MEDIA or
@@ -211,7 +212,29 @@ object Quiet {
 
     private fun applyPolicy(ctx: Context, mode: CallMode, repeat: Boolean) {
         val r = rules(mode, repeat)
-        nm(ctx).notificationPolicy = NotificationManager.Policy(r.categories, r.callSenders, r.messageSenders, r.suppressed, r.conversations)
+        nm(ctx).notificationPolicy = when {
+            android.os.Build.VERSION.SDK_INT >= 30 -> Api30Policy.make(r)
+            android.os.Build.VERSION.SDK_INT >= 28 ->
+                NotificationManager.Policy(r.categories, r.callSenders, r.messageSenders, r.suppressed)
+            else -> {
+                val legacyCategories = r.categories and (
+                    NotificationManager.Policy.PRIORITY_CATEGORY_REMINDERS or
+                        NotificationManager.Policy.PRIORITY_CATEGORY_EVENTS or
+                        NotificationManager.Policy.PRIORITY_CATEGORY_MESSAGES or
+                        NotificationManager.Policy.PRIORITY_CATEGORY_CALLS or
+                        NotificationManager.Policy.PRIORITY_CATEGORY_REPEAT_CALLERS
+                    )
+                val legacySuppressed = NotificationManager.Policy.SUPPRESSED_EFFECT_SCREEN_OFF or
+                    NotificationManager.Policy.SUPPRESSED_EFFECT_SCREEN_ON
+                NotificationManager.Policy(legacyCategories, r.callSenders, r.messageSenders, legacySuppressed)
+            }
+        }
+    }
+
+    @androidx.annotation.RequiresApi(30)
+    private object Api30Policy {
+        fun make(r: Rules) =
+            NotificationManager.Policy(r.categories, r.callSenders, r.messageSenders, r.suppressed, r.conversations)
     }
 
     fun setCallMode(ctx: Context, mode: CallMode): Boolean {
@@ -342,8 +365,9 @@ object Device {
     /** The battery's percentage: Android's battery usage page, where Battery Saver is (the watch's opens Low Power). */
     fun openBattery(ctx: Context) = open(ctx, Intent.ACTION_POWER_USAGE_SUMMARY, Settings.ACTION_BATTERY_SAVER_SETTINGS)
 
-    /** Volume: Android's volume panel (Settings.Panel.ACTION_VOLUME). */
-    fun openVolume(ctx: Context) = open(ctx, Settings.Panel.ACTION_VOLUME)
+    /** Volume: Android's volume panel (Settings.Panel.ACTION_VOLUME), falling back to Sound settings below Android 10. */
+    @Suppress("InlinedApi")
+    fun openVolume(ctx: Context) = open(ctx, Settings.Panel.ACTION_VOLUME, Settings.ACTION_SOUND_SETTINGS)
 
     /** Screen mirroring: Android's cast settings (Settings.ACTION_CAST_SETTINGS). */
     fun openMirroring(ctx: Context) = open(ctx, Settings.ACTION_CAST_SETTINGS)

@@ -89,6 +89,9 @@ object Widgets {
     fun customRows(ctx: Context, id: Int): Int? =
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt("widget_rows_$id", 0).takeIf { it in 1..4 }
 
+    internal fun targetCellHeightCompat(info: AppWidgetProviderInfo): Int =
+        if (android.os.Build.VERSION.SDK_INT >= 31) Api31WidgetCells.targetCellHeight(info) else 0
+
     fun setCustomRows(ctx: Context, id: Int, rows: Int) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt("widget_rows_$id", rows.coerceIn(1, 4)).apply()
         changes.value++
@@ -151,7 +154,7 @@ fun rememberWidgetAdder(): (List<AppWidgetProviderInfo>) -> Unit {
         fun dropped() { Widgets.discard(ctx, id); a.pending = null; next() }
         fun configureOrAdd() {
             val info = mgr.getAppWidgetInfo(id) ?: return dropped()
-            val optional = info.widgetFeatures and AppWidgetProviderInfo.WIDGET_FEATURE_CONFIGURATION_OPTIONAL != 0
+            val optional = android.os.Build.VERSION.SDK_INT >= 31 && Api31WidgetCells.isConfigOptional(info)
             if (info.configure == null || optional) return added()
             WidgetResults.onConfigure = { ok -> WidgetResults.onConfigure = null; if (ok) added() else dropped() }
             // The host starts the configure activity itself, so it also works for providers that don't export it.
@@ -225,3 +228,10 @@ fun WidgetPicker(mgr: AppWidgetManager, onPick: (AppWidgetProviderInfo) -> Unit,
 
 private fun appLabel(ctx: Context, pkg: String) =
     runCatching { ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
+
+@androidx.annotation.RequiresApi(31)
+private object Api31WidgetCells {
+    fun targetCellHeight(info: AppWidgetProviderInfo): Int = info.targetCellHeight
+    fun isConfigOptional(info: AppWidgetProviderInfo): Boolean =
+        info.widgetFeatures and AppWidgetProviderInfo.WIDGET_FEATURE_CONFIGURATION_OPTIONAL != 0
+}

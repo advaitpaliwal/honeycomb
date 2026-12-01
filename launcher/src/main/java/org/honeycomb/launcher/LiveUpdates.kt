@@ -27,11 +27,14 @@ class LiveUpdate(
     val hasShortMetric: Boolean get() = chronometer != null || !chip.isNullOrBlank()
 
     companion object {
+        internal fun currentSdkFull(): Int =
+            if (Build.VERSION.SDK_INT >= 36) Api36LiveUpdate.sdkIntFull() else Build.VERSION.SDK_INT * 100_000
+
         /**
          * A Live Update is an ongoing notification the system promoted. Android 16's first release (36.0) takes the
          * request but never promotes (promotion ships in 36.1), so there an ongoing notification that asked for it counts.
          */
-        fun isLive(flags: Int, requested: Boolean, sdkFull: Int = Build.VERSION.SDK_INT_FULL): Boolean = when {
+        fun isLive(flags: Int, requested: Boolean, sdkFull: Int = currentSdkFull()): Boolean = when {
             sdkFull >= 3600001 -> flags and FLAG_PROMOTED_ONGOING != 0
             else -> requested && flags and Notification.FLAG_ONGOING_EVENT != 0
         }
@@ -57,6 +60,7 @@ class LiveUpdate(
             Notification.CATEGORY_TRANSPORT,
         )
 
+        @Suppress("InlinedApi")
         private val LIVE_CATEGORIES = setOf(
             Notification.CATEGORY_NAVIGATION,
             Notification.CATEGORY_CALL,
@@ -97,7 +101,7 @@ class LiveUpdate(
             hasChronometer: Boolean,
             hasProgress: Boolean,
             hasContent: Boolean,
-            sdkFull: Int = Build.VERSION.SDK_INT_FULL,
+            sdkFull: Int = currentSdkFull(),
         ): Boolean {
             if (flags and Notification.FLAG_GROUP_SUMMARY != 0) return false
             if (isLive(flags, requestedPromoted, sdkFull)) return true
@@ -153,10 +157,12 @@ fun liveUpdates(ctx: Context): List<LiveUpdate> {
         val x = n.extras
         val title = x.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val text = x.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+        @Suppress("InlinedApi")
+        val requestedPromoted = x.getBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING, false)
         LiveUpdate.matchesLiveActivity(
             pkg = sbn.packageName,
             flags = n.flags,
-            requestedPromoted = x.getBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING, false),
+            requestedPromoted = requestedPromoted,
             category = n.category,
             template = x.getString(Notification.EXTRA_TEMPLATE),
             hasMediaSession = x.containsKey(Notification.EXTRA_MEDIA_SESSION),
@@ -178,10 +184,16 @@ private fun liveUpdate(ctx: Context, sbn: StatusBarNotification): LiveUpdate {
         key = sbn.key, pkg = sbn.packageName, app = app,
         title = x.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty().ifBlank { app },
         text = x.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.ifBlank { null },
-        chip = if (Build.VERSION.SDK_INT >= 36) n.shortCriticalText else null,
+        chip = if (Build.VERSION.SDK_INT >= 36) Api36LiveUpdate.shortCriticalText(n) else null,
         chronometer = if (chrono) n.`when` else null,
         countDown = x.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN, false),
         progress = progress, icon = n.smallIcon, color = n.color, tap = n.contentIntent,
         largeIcon = n.getLargeIcon(),
     )
+}
+
+@androidx.annotation.RequiresApi(36)
+private object Api36LiveUpdate {
+    fun sdkIntFull(): Int = Build.VERSION.SDK_INT_FULL
+    fun shortCriticalText(n: Notification): String? = n.shortCriticalText?.toString()
 }
