@@ -421,8 +421,100 @@ class ContextualRankTest {
         )
         assertEquals("FTRL + transition edges should rank Podcasts #1 right after connecting AirPods", "com.podcasts.app", ranked.ordered.first())
         assertTrue(
-            "Contextual bandit should pick an under-explored candidate outside top 6",
-            ranked.exploreCandidate != null && ranked.exploreCandidate !in ranked.ordered.take(6),
+            "Contextual bandit should pick an under-explored candidate outside top 6 (with actual usage, not 0-launch noise)",
+            ranked.exploreCandidate != null && ranked.exploreCandidate !in ranked.ordered.take(6) && ranked.exploreCandidate != "com.fresh.explore",
+        )
+    }
+
+    @Test fun notificationsMentioningAnotherAppPromoteTheMentionedApp() {
+        val now = ts(2026, 11, 28, 21, 0)
+        val installedLabels = mapOf(
+            "com.whatsapp" to "WhatsApp",
+            "com.partiful.app" to "Partiful",
+            "com.venmo" to "Venmo",
+            "com.android.chrome" to "Chrome",
+            "com.android.calculator2" to "Calculator",
+        )
+        // 3 recent WhatsApp messages all talking about Partiful (user hasn't opened Partiful recently at all!)
+        val notifs = listOf(
+            NotifSignal("com.whatsapp", now - 4 * 60_000L, title = "Sam", text = "check Partiful for the address tonight", importanceWeight = 1.6),
+            NotifSignal("com.whatsapp", now - 3 * 60_000L, title = "Jamie", text = "did you RSVP on Partiful?", importanceWeight = 1.6),
+            NotifSignal("com.whatsapp", now - 1 * 60_000L, title = "Alex", text = "host just updated the Partiful invite", importanceWeight = 1.6),
+        )
+        val ranked = rankContextualPackages(
+            events = listOf(
+                LaunchEvent("com.android.chrome", now - 20 * 60_000L, dwellMs = 120_000L),
+                LaunchEvent("com.venmo", now - 3 * 3600_000L, dwellMs = 60_000L),
+            ),
+            fallbackCounts = mapOf("com.android.chrome" to 25, "com.venmo" to 10),
+            contextCounts = emptyMap(),
+            nowMs = now,
+            ctx = DeviceContext(onWifi = false),
+            activeNotifications = notifs,
+            selfPkg = "org.honeycomb.launcher",
+            zoneId = utc,
+            installedLabels = installedLabels,
+        )
+        assertTrue(
+            "Partiful mentioned across 3 WhatsApp notifications must shoot into top 2 (got ${ranked.ordered})",
+            "com.partiful.app" in ranked.ordered.take(2),
+        )
+        assertTrue(
+            "Partiful should outrank steady Chrome when 3 notifications talk about Partiful",
+            ranked.ordered.indexOf("com.partiful.app") < ranked.ordered.indexOf("com.android.chrome"),
+        )
+    }
+
+    @Test fun promoNotificationTextIsDemotedBelowRealHabitsAndOtpBoostsCallerApp() {
+        val now = ts(2026, 11, 28, 15, 0)
+        // 1. Commercial app lying with IMPORTANCE_DEFAULT on a marketing promo
+        val promo = NotifSignal(
+            pkg = "com.dd.driverless",
+            postedAtMs = now - 60_000L,
+            importanceWeight = 1.0,
+            title = "Flash Sale — 40% off tonight!",
+            text = "Use promo code SAVE40 for free delivery. Limited time only.",
+        )
+        val rankedPromo = rankContextualPackages(
+            events = listOf(
+                LaunchEvent("com.slack.app", now - 30 * 60_000L, dwellMs = 90_000L),
+                LaunchEvent("com.slack.app", now - 2 * 3600_000L, dwellMs = 90_000L),
+            ),
+            fallbackCounts = mapOf("com.slack.app" to 15),
+            contextCounts = emptyMap(),
+            nowMs = now,
+            ctx = DeviceContext(onWifi = true),
+            activeNotifications = listOf(promo),
+            selfPkg = "org.honeycomb.launcher",
+            zoneId = utc,
+        )
+        assertEquals("Marketing promo text must stay below active real habit", "com.slack.app", rankedPromo.ordered.first())
+
+        // 2. Fresh OTP code SMS right after user was in Chase boosts Chase to top 2 for instant 1-tap return
+        val otp = NotifSignal(
+            pkg = "com.google.android.apps.messaging",
+            postedAtMs = now - 20_000L,
+            importanceWeight = 1.4,
+            title = "Chase",
+            text = "Your verification code is 482910. Do not share this code.",
+        )
+        val rankedOtp = rankContextualPackages(
+            events = listOf(
+                LaunchEvent("com.android.chrome", now - 5 * 60_000L, dwellMs = 120_000L),
+                LaunchEvent("com.chase.sig.android", now - 45_000L, dwellMs = 35_000L),
+            ),
+            fallbackCounts = mapOf("com.android.chrome" to 30),
+            contextCounts = emptyMap(),
+            nowMs = now,
+            ctx = DeviceContext(onWifi = true),
+            activeNotifications = listOf(otp),
+            selfPkg = "org.honeycomb.launcher",
+            zoneId = utc,
+            installedLabels = mapOf("com.chase.sig.android" to "Chase", "com.android.chrome" to "Chrome"),
+        )
+        assertTrue(
+            "OTP notification right after Chase should keep Chase in top 2 (got ${rankedOtp.ordered})",
+            "com.chase.sig.android" in rankedOtp.ordered.take(2),
         )
     }
 }

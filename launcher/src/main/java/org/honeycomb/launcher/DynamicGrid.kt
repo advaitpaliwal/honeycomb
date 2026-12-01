@@ -347,7 +347,7 @@ internal fun extractMentionedPackages(
     selfPkg: String = "",
 ): List<String> {
     if (text.isBlank() || installedLabels.isEmpty()) return emptyList()
-    val normText = " " + NON_ALNUM_REGEX.matcher(text.lowercase()).replaceAll(" ")
+    val normText = " " + text.lowercase().replace(NON_ALNUM_REGEX, " ")
         .replace(WHITESPACE_REGEX, " ").trim() + " "
     if (normText.length < 4) return emptyList()
     val compactText = normText.replace(" ", "")
@@ -355,7 +355,7 @@ internal fun extractMentionedPackages(
     val matched = LinkedHashSet<String>()
     for ((pkg, rawLabel) in installedLabels) {
         if (pkg.isEmpty() || pkg == sourcePkg || pkg == selfPkg) continue
-        val normLabel = NON_ALNUM_REGEX.matcher(rawLabel.lowercase()).replaceAll(" ")
+        val normLabel = rawLabel.lowercase().replace(NON_ALNUM_REGEX, " ")
             .replace(WHITESPACE_REGEX, " ").trim()
         if (normLabel.isEmpty()) continue
         val words = normLabel.split(' ')
@@ -908,6 +908,10 @@ internal fun pickExploreCandidate(
     var bestUcb = Double.NEGATIVE_INFINITY
     for (pkg in installedPackages) {
         if (pkg.isEmpty() || pkg == selfPkg || pkg in topExploit) continue
+        // Never inject random never-used utility apps (e.g. Calculator/Files) into the Smart Grid;
+        // only explore apps that already have real usage history or live contextual/notification relevance.
+        val baseScore = scores[pkg] ?: 0.0
+        if (baseScore < 0.35) continue
         // Never probe an app the user recently skipped or strongly dislikes in this context
         if ((onlineScore[pkg] ?: 0.0) < -0.35) continue
         val f = fatigue[pkg]
@@ -918,11 +922,10 @@ internal fun pickExploreCandidate(
         val st = banditStats[pkg] ?: BanditStats()
         val meanCtr = (st.taps + 1.0) / (st.impressions + 3.0)
         val uncertainty = sqrt(ln(2.0 + totalImp) / (1.0 + st.impressions))
-        val contextHint = ln(1.0 + (scores[pkg] ?: 0.0).coerceAtLeast(0.0)) * 0.25
-        // Deterministic per-20-min pseudo-Thompson draw in [0, 0.45] so different uncertain apps get tested across windows
+        val contextHint = ln(1.0 + baseScore) * 0.45
         val mix = ((pkg.hashCode() * 1103515245) xor (windowBucket * 2654435761L.toInt())).toUInt()
-        val thompsonJitter = ((mix % 1000u).toDouble() / 1000.0) * 0.45
-        val ucb = meanCtr + 0.55 * uncertainty + contextHint + thompsonJitter
+        val thompsonJitter = ((mix % 1000u).toDouble() / 1000.0) * 0.14
+        val ucb = meanCtr + 0.35 * uncertainty + contextHint + thompsonJitter
         if (ucb > bestUcb) {
             bestUcb = ucb
             bestPkg = pkg
@@ -1226,79 +1229,153 @@ internal fun notifUtility(opened: Int, dismissed: Int): Double {
 }
 
 /**
- * Reads clearable unread notifications AND ongoing Live Activities from Honeycomb's existing MediaListener,
- * enriched with Android's NotificationListenerService.RankingMap (importance, priority conversations,
- * on-device userSentiment, smart/direct replies, MessagingStyle unread message count, and OS category).
+ * Reads clearable unread notifications, ongoing Live Activities, AND imminent calendar events,
+ * extracting full message bodies (including MessagingStyle bundles), resolving embedded URLs via
+ * Android's PackageManager, and matching mentioned installed apps for cross-app context referrals.
  */
-private fun readActiveNotifSignals(ctx: Context): List<NotifSignal> = runCatching {
-    val listener = MediaListener.Defaults.live ?: return@runCatching emptyList()
-    val active = listener.activeNotifications.orEmpty()
-    val rankingMap = runCatching { listener.currentRanking }.getOrNull()
-    val ranking = NotificationListenerService.Ranking()
-    val p = ctx.getSharedPreferences(CONTEXT_PREFS, Context.MODE_PRIVATE)
+private fun readActiveNotifSignals(
+    ctx: Context,
+    installedLabels: Map<String, String> = emptyMap(),
+): List<NotifSignal> = runCatching {
+    val out = ArrayList<NotifSignal>(16)
     val self = ctx.packageName
-    val out = ArrayList<NotifSignal>(active.size + 2)
+    val p = ctx.getSharedPreferences(CONTEXT_PREFS, Context.MODE_PRIVATE)
+    val listener = MediaListener.Defaults.live
 
-    for (sbn in active) {
-        if (!sbn.isClearable || sbn.packageName == self) continue
-        val n = sbn.notification
-        if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) continue
-        val extras = n.extras
-        val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
-        val text = (extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)
-            ?: extras?.getCharSequence(Notification.EXTRA_TEXT))?.toString()
-        if (title.isNullOrBlank() && text.isNullOrBlank()) continue
+    if (listener != null) {
+        val active = listener.activeNotifications.orEmpty()
+        val rankingMap = runCatching { listener.currentRanking }.getOrNull()
+        val ranking = NotificationListenerService.Ranking()
 
-        val hasRanking = rankingMap?.getRanking(sbn.key, ranking) == true
-        val importance = if (hasRanking) ranking.importance else NotificationManager.IMPORTANCE_DEFAULT
-        val isConversation = Build.VERSION.SDK_INT >= 31 && hasRanking && Api31Ranking.isConversation(ranking)
-        val isImportantConversation = Build.VERSION.SDK_INT >= 30 && hasRanking && Api30Ranking.isImportantConversation(ranking)
-        val sentiment = if (Build.VERSION.SDK_INT >= 28 && hasRanking) Api28Ranking.userSentiment(ranking) else 0
-        val isAmbient = hasRanking && ranking.isAmbient
-        val hasSmartReplies = Build.VERSION.SDK_INT >= 29 && hasRanking && Api29Ranking.hasSmartReplies(ranking)
-        val hasDirectReply = n.actions?.any { !it.remoteInputs.isNullOrEmpty() } == true
+        for (sbn in active) {
+            if (!sbn.isClearable || sbn.packageName == self) continue
+            val n = sbn.notification
+            if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) continue
+            val extras = n.extras
+            val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+            val primaryText = (extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)
+                ?: extras?.getCharSequence(Notification.EXTRA_TEXT))?.toString().orEmpty()
+            val subText = extras?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString().orEmpty()
 
-        val msgArray = if (Build.VERSION.SDK_INT >= 33) {
-            Api33NotifExtras.messages(extras)
-        } else {
-            @Suppress("DEPRECATION")
-            extras?.getParcelableArray(Notification.EXTRA_MESSAGES)
+            val msgArray = if (Build.VERSION.SDK_INT >= 33) {
+                Api33NotifExtras.messages(extras)
+            } else {
+                @Suppress("DEPRECATION")
+                extras?.getParcelableArray(Notification.EXTRA_MESSAGES)
+            }
+            // Pull recent message lines from MessagingStyle bundles so multi-message threads aren't truncated
+            val bundledLines = msgArray?.takeLast(6)?.mapNotNull { item ->
+                (item as? android.os.Bundle)?.getCharSequence("text")?.toString()?.takeIf { it.isNotBlank() }
+            }.orEmpty()
+            val fullText = buildString {
+                if (primaryText.isNotBlank()) append(primaryText)
+                if (subText.isNotBlank()) { if (isNotEmpty()) append(' '); append(subText) }
+                for (line in bundledLines) {
+                    if (line !in this) { if (isNotEmpty()) append(' '); append(line) }
+                }
+            }
+            if (title.isBlank() && fullText.isBlank()) continue
+
+            val hasRanking = rankingMap?.getRanking(sbn.key, ranking) == true
+            val importance = if (hasRanking) ranking.importance else NotificationManager.IMPORTANCE_DEFAULT
+            val isConversation = Build.VERSION.SDK_INT >= 31 && hasRanking && Api31Ranking.isConversation(ranking)
+            val isImportantConversation = Build.VERSION.SDK_INT >= 30 && hasRanking && Api30Ranking.isImportantConversation(ranking)
+            val sentiment = if (Build.VERSION.SDK_INT >= 28 && hasRanking) Api28Ranking.userSentiment(ranking) else 0
+            val isAmbient = hasRanking && ranking.isAmbient
+            val hasSmartReplies = Build.VERSION.SDK_INT >= 29 && hasRanking && Api29Ranking.hasSmartReplies(ranking)
+            val hasDirectReply = n.actions?.any { !it.remoteInputs.isNullOrEmpty() } == true
+
+            val peopleList = if (Build.VERSION.SDK_INT >= 33) {
+                Api33NotifExtras.people(extras)
+            } else null
+            @Suppress("InlinedApi")
+            val hasPerson = !peopleList.isNullOrEmpty() ||
+                extras?.containsKey(Notification.EXTRA_MESSAGING_PERSON) == true ||
+                !msgArray.isNullOrEmpty()
+            val msgCount = maxOf(1, msgArray?.size ?: 1, n.number.coerceAtLeast(1)).coerceAtMost(25)
+
+            val impWeight = notifImportanceWeight(
+                importance = importance,
+                isConversation = isConversation,
+                isImportantConversation = isImportantConversation,
+                userSentiment = sentiment,
+                hasReplyAction = hasDirectReply || hasSmartReplies,
+                hasPerson = hasPerson,
+                category = n.category,
+                isAmbient = isAmbient,
+            )
+            val u = notifUtility(p.getInt("no:${sbn.packageName}", 0), p.getInt("nd:${sbn.packageName}", 0))
+
+            // Resolve cross-app URL deep links & explicit app mentions in notification content
+            val combined = "$title $fullText"
+            val mentioned = LinkedHashSet<String>()
+            mentioned.addAll(resolveUrlPackages(ctx, combined, sbn.packageName))
+            mentioned.addAll(extractMentionedPackages(combined, sbn.packageName, installedLabels, self))
+
+            out.add(
+                NotifSignal(
+                    pkg = sbn.packageName,
+                    postedAtMs = sbn.postTime,
+                    isLiveActivity = false,
+                    utility = u,
+                    importanceWeight = impWeight,
+                    messageCount = msgCount,
+                    title = title,
+                    text = fullText,
+                    mentionedPkgs = mentioned.toList(),
+                ),
+            )
         }
-        val peopleList = if (Build.VERSION.SDK_INT >= 33) {
-            Api33NotifExtras.people(extras)
-        } else null
-        @Suppress("InlinedApi")
-        val hasPerson = !peopleList.isNullOrEmpty() ||
-            extras?.containsKey(Notification.EXTRA_MESSAGING_PERSON) == true ||
-            !msgArray.isNullOrEmpty()
-        val msgCount = maxOf(1, msgArray?.size ?: 1, n.number.coerceAtLeast(1)).coerceAtMost(25)
-
-        val impWeight = notifImportanceWeight(
-            importance = importance,
-            isConversation = isConversation,
-            isImportantConversation = isImportantConversation,
-            userSentiment = sentiment,
-            hasReplyAction = hasDirectReply || hasSmartReplies,
-            hasPerson = hasPerson,
-            category = n.category,
-            isAmbient = isAmbient,
-        )
-        val u = notifUtility(p.getInt("no:${sbn.packageName}", 0), p.getInt("nd:${sbn.packageName}", 0))
-        out.add(
-            NotifSignal(
-                pkg = sbn.packageName,
-                postedAtMs = sbn.postTime,
-                isLiveActivity = false,
-                utility = u,
-                importanceWeight = impWeight,
-                messageCount = msgCount,
-            ),
-        )
     }
 
     for (la in liveUpdates(ctx)) {
         out.add(NotifSignal(la.pkg, System.currentTimeMillis(), isLiveActivity = true, utility = 1.0))
     }
+
+    // Imminent calendar events ([-10 min, +25 min]): surface Zoom / Meet / Maps / flight app mentioned in the event
+    runCatching {
+        val now = System.currentTimeMillis()
+        val uri = CalendarContract.Instances.CONTENT_URI.buildUpon().also {
+            ContentUris.appendId(it, now - 10 * 60_000L)
+            ContentUris.appendId(it, now + 25 * 60_000L)
+        }.build()
+        val cols = arrayOf(
+            CalendarContract.Instances.TITLE,
+            CalendarContract.Instances.EVENT_LOCATION,
+            CalendarContract.Instances.DESCRIPTION,
+            CalendarContract.Instances.BEGIN,
+            CalendarContract.Instances.ALL_DAY,
+        )
+        ctx.contentResolver.query(uri, cols, "${CalendarContract.Instances.ALL_DAY} = 0", null, "${CalendarContract.Instances.BEGIN} ASC")?.use { c ->
+            var seen = 0
+            while (c.moveToNext() && seen < 3) {
+                val evTitle = c.getString(0).orEmpty()
+                val evLoc = c.getString(1).orEmpty()
+                val evDesc = c.getString(2).orEmpty()
+                val evText = "$evTitle $evLoc $evDesc"
+                val targets = LinkedHashSet<String>()
+                targets.addAll(resolveUrlPackages(ctx, evText, self))
+                targets.addAll(extractMentionedPackages(evText, self, installedLabels, self))
+                if (targets.isNotEmpty()) {
+                    out.add(
+                        NotifSignal(
+                            pkg = "calendar.live.context",
+                            postedAtMs = now,
+                            isLiveActivity = false,
+                            utility = 1.2,
+                            importanceWeight = 1.8,
+                            messageCount = 1,
+                            title = evTitle,
+                            text = "starts in $evLoc",
+                            mentionedPkgs = targets.toList(),
+                        ),
+                    )
+                }
+                seen++
+            }
+        }
+    }
+
     out
 }.getOrDefault(emptyList())
 
@@ -1375,21 +1452,32 @@ fun recordLaunch(
         editor.putInt("no:$pkg", cPrefs.getInt("no:$pkg", 0) + 1)
     }
 
+    // Distinguish a Smart Grid HIT (user tapped one of the shown apps -> grid worked!)
+    // from a Smart Grid MISS (user bypassed the grid to open an app from All Apps / Search).
+    // Only a MISS should apply strong negative updates, fatigue, and ignored-notification penalties
+    // to the shown apps — otherwise tapping one favorite app poisons the other 6 favorites!
+    val wasGridHit = pkg in shownDynamicPkgs
+
     val ln2 = ln(2.0)
     val prevFatigue = readFatigue(ctx)
     for (sk in skipped) {
-        val skMargin = if (logitOf(sk) >= chosenZ - 0.5) 1.35 else 1.0
-        updateOnlineWeights(weights, sk, activeBuckets, positive = false, gradAccum = gradAccum, marginScale = skMargin)
         editor.putInt("bi:$sk", cPrefs.getInt("bi:$sk", 0) + 1)
-        if (sk in activeNotifPkgs) {
-            editor.putInt("nd:$sk", cPrefs.getInt("nd:$sk", 0) + 1)
+        if (!wasGridHit) {
+            val skMargin = if (logitOf(sk) >= chosenZ - 0.5) 1.35 else 1.0
+            updateOnlineWeights(weights, sk, activeBuckets, positive = false, gradAccum = gradAccum, marginScale = skMargin)
+            if (sk in activeNotifPkgs) {
+                editor.putInt("nd:$sk", cPrefs.getInt("nd:$sk", 0) + 1)
+            }
+            val cur = prevFatigue[sk]
+            val decayed = if (cur != null && cur.updatedAtMs <= now) {
+                cur.count * exp(-ln2 * (now - cur.updatedAtMs).coerceAtLeast(0L).toDouble() / FATIGUE_HALF_LIFE_MS)
+            } else 0.0
+            val nextCount = (decayed + 1.0).coerceAtMost(8.0)
+            editor.putString("f:$sk", "$nextCount@$now")
+        } else {
+            // Grid hit: whisper-gentle balance update only, zero fatigue & zero fake notification dismissal
+            updateOnlineWeights(weights, sk, activeBuckets, positive = false, lr = 0.025, gradAccum = gradAccum, marginScale = 1.0)
         }
-        val cur = prevFatigue[sk]
-        val decayed = if (cur != null && cur.updatedAtMs <= now) {
-            cur.count * exp(-ln2 * (now - cur.updatedAtMs).coerceAtLeast(0L).toDouble() / FATIGUE_HALF_LIFE_MS)
-        } else 0.0
-        val nextCount = (decayed + 1.0).coerceAtMost(8.0)
-        editor.putString("f:$sk", "$nextCount@$now")
     }
 
     // Persist compact FTRL weights & accumulators (prune weakest entries if > MAX_ONLINE_WEIGHTS)
@@ -1624,14 +1712,14 @@ fun contextualPackages(ctx: Context): ContextualRanking {
         .toMap()
     val contextCounts = readContextCounts(ctx)
     val devCtx = readDeviceContext(ctx).copy(justUnlocked = justUnlocked)
-    val notifs = readActiveNotifSignals(ctx)
+    val installedApps = AppCache.apps.value.orEmpty()
+        .filter { !isInternal(it.component.packageName) }
+    val installedPkgs = installedApps.map { it.component.packageName }.distinct()
+    val installedLabels = installedApps.associate { it.component.packageName to it.label }
+    val notifs = readActiveNotifSignals(ctx, installedLabels)
     val weights = readOnlineWeights(ctx)
     val fatigue = readFatigue(ctx)
     val bandit = readBanditStats(ctx)
-    val installedPkgs = AppCache.apps.value.orEmpty()
-        .map { it.component.packageName }
-        .filter { !isInternal(it) }
-        .distinct()
     return rankContextualPackages(
         events = events,
         fallbackCounts = fallback,
@@ -1644,6 +1732,7 @@ fun contextualPackages(ctx: Context): ContextualRanking {
         fatigue = fatigue,
         installedPackages = installedPkgs,
         banditStats = bandit,
+        installedLabels = installedLabels,
     )
 }
 
