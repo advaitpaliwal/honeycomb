@@ -274,7 +274,10 @@ fun FacePager(picking: Boolean, onInput: (Input) -> Unit) {
     Backdrop {
         if (!picking) {
             // the face's colour fields run under the bars, so the bars' icons follow them
-            faceBars(collection[face], FacePalette((styles[face] ?: FaceChoice.style(ctx, face)).scheme(HoneycombColors.scheme, HoneycombColors.dark)))
+            val faceScheme = if (HoneycombColors.grayscale) HoneycombColors.scheme else {
+                (styles[face] ?: FaceChoice.style(ctx, face)).scheme(HoneycombColors.scheme, HoneycombColors.dark)
+            }
+            faceBars(collection[face], FacePalette(faceScheme))
                 ?.let { (top, bottom) -> BarsOver(top, bottom) }
             Box(Modifier.fillMaxSize().testTag("faces").semantics { contentDescription = collection[face].label }
                 .tapOrHold(onTap = { onInput(Input.Tap) }, onHold = { onInput(Input.Hold) })) { Face(face) }
@@ -311,7 +314,7 @@ internal fun expandedGridWindow(): Boolean = Wp.expanded(LocalScreen.current.wid
 @Composable
 fun AppDisc(icon: ImageBitmap, d: Float, modifier: Modifier = Modifier) {
     // the icon bitmap is already a disc (circleIcon), so it needs no clip
-    Image(icon, null, modifier.size(d.dp))
+    Image(icon, null, modifier.size(d.dp), colorFilter = HoneycombColors.iconColorFilter)
 }
 
 @Composable
@@ -922,13 +925,208 @@ internal fun firstIndexForSection(apps: List<App>, letter: Char): Int? {
     }.takeIf { it >= 0 } ?: apps.lastIndex
 }
 
-/** Filters [apps] by [query]: prefix matches first, then substring matches, each sorted alphabetically. */
-internal fun filterApps(apps: List<App>, query: String): List<App> {
+/**
+ * Splits [label] into lowercase word tokens on whitespace/punctuation AND camelCase boundaries
+ * (e.g. `"Google Maps"` -> `["google", "maps"]`, `"WhatsApp"` -> `["whats", "app"]`, `"YouTube"` -> `["you", "tube"]`).
+ */
+internal fun splitSearchWords(label: String): List<String> {
+    val words = ArrayList<String>(4)
+    val cur = StringBuilder()
+    var prevLower = false
+    for (ch in label) {
+        if (!ch.isLetterOrDigit()) {
+            if (cur.isNotEmpty()) {
+                words.add(cur.toString())
+                cur.setLength(0)
+            }
+            prevLower = false
+        } else {
+            if (ch.isUpperCase() && prevLower && cur.isNotEmpty()) {
+                words.add(cur.toString())
+                cur.setLength(0)
+            }
+            cur.append(ch.lowercaseChar())
+            prevLower = ch.isLowerCase() || ch.isDigit()
+        }
+    }
+    if (cur.isNotEmpty()) words.add(cur.toString())
+    return words
+}
+
+/**
+ * Optimal String Alignment (restricted Damerau-Levenshtein) distance between [a] and [b], returning `maxDist + 1`
+ * early if the true distance exceeds [maxDist]. Treats adjacent transpositions (`"calnedar"` -> `"calendar"`) as 1 edit.
+ */
+internal fun damerauLevenshtein(a: String, b: String, maxDist: Int): Int {
+    val m = a.length
+    val n = b.length
+    if (abs(m - n) > maxDist) return maxDist + 1
+    if (m == 0) return n
+    if (n == 0) return m
+    var prevPrev = IntArray(n + 1)
+    var prev = IntArray(n + 1) { it }
+    var cur = IntArray(n + 1)
+    for (i in 1..m) {
+        cur[0] = i
+        var rowMin = i
+        val ai = a[i - 1]
+        for (j in 1..n) {
+            val bj = b[j - 1]
+            val cost = if (ai == bj) 0 else 1
+            var best = minOf(
+                prev[j] + 1,
+                cur[j - 1] + 1,
+                prev[j - 1] + cost,
+            )
+            if (i > 1 && j > 1 && ai == b[j - 2] && a[i - 2] == bj) {
+                best = minOf(best, prevPrev[j - 2] + 1)
+            }
+            cur[j] = best
+            if (best < rowMin) rowMin = best
+        }
+        if (rowMin > maxDist) return maxDist + 1
+        val tmp = prevPrev
+        prevPrev = prev
+        prev = cur
+        cur = tmp
+    }
+    return prev[n]
+}
+
+/**
+ * Ranks how well [candidate] matches [query] using 5 ordered tiers (lower score = stronger match; `null` = non-match):
+ *  1. Exact / prefix match (`0..99`)
+ *  2. Acronym / word-boundary prefix match (`100..199`, e.g. `"gm"` -> `"Google Maps"`, `"yt"` -> `"YouTube"`, `"wa"` -> `"WhatsApp"`)
+ *  3. Exact substring match (`200..299`)
+ *  4. Ordered subsequence match with gap penalty (`300..499`, e.g. `"wtsp"` -> `"WhatsApp"`, `"sptfy"` -> `"Spotify"`, `"clndr"` -> `"Calendar"`)
+ *  5. Typo-tolerant match via Damerau-Levenshtein for queries >= 3 chars (`500..699`, e.g. `"calnedar"`, `"mesages"`, `"spotfiy"`)
+ */
+internal fun fuzzyScore(candidate: String, query: String): Int? {
     val q = query.trim().lowercase()
+    if (q.isEmpty()) return 0
+    val raw = candidate.trim()
+    val l = raw.lowercase()
+    if (l.isEmpty()) return null
+
+    // Tier 0: exact / prefix
+    if (l == q) return 0
+    if (l.startsWith(q)) return 1 + (l.length - q.length).coerceAtMost(98)
+
+    // Tier 1: acronym & secondary word-boundary prefix
+    val words = splitSearchWords(raw)
+    val qCompact = buildString(q.length) { for (ch in q) if (ch.isLetterOrDigit()) append(ch) }
+    if (words.size >= 2 && qCompact.length >= 2) {
+        val initials = buildString(words.size) { for (w in words) if (w.isNotEmpty()) append(w[0]) }
+        if (initials == qCompact) return 100
+        if (initials.startsWith(qCompact)) return 101 + (initials.length - qCompact.length).coerceAtMost(18)
+    }
+    for (idx in 1 until words.size) {
+        val w = words[idx]
+        if (w.startsWith(q) || (qCompact.isNotEmpty() && w.startsWith(qCompact))) {
+            return 120 + idx.coerceAtMost(8) * 5 + (l.length - q.length).coerceAtLeast(0).coerceAtMost(35)
+        }
+    }
+
+    // Tier 2: exact substring
+    val subIdx = l.indexOf(q)
+    if (subIdx >= 0) {
+        return 200 + subIdx.coerceAtMost(49) + (l.length - q.length).coerceAtLeast(0).coerceAtMost(49)
+    }
+
+    // Tier 3: ordered subsequence with gap penalty
+    if (qCompact.length >= 2) {
+        val lCompact = buildString(l.length) { for (ch in l) if (ch.isLetterOrDigit()) append(ch) }
+        val wordStarts = BooleanArray(lCompact.length)
+        run {
+            var pos = 0
+            for (w in words) {
+                if (pos < wordStarts.size) wordStarts[pos] = true
+                pos += w.length
+            }
+        }
+        var qi = 0
+        var firstPos = -1
+        var prevPos = -1
+        var totalGaps = 0
+        var wordStartHits = 0
+        for (i in lCompact.indices) {
+            if (lCompact[i] == qCompact[qi]) {
+                if (firstPos < 0) firstPos = i
+                if (prevPos >= 0) totalGaps += (i - prevPos - 1)
+                if (wordStarts[i]) wordStartHits++
+                prevPos = i
+                qi++
+                if (qi == qCompact.length) break
+            }
+        }
+        if (qi == qCompact.length) {
+            val span = prevPos - firstPos + 1
+            val tightEnough = if (qCompact.length == 2) {
+                totalGaps <= 2 && firstPos <= 2
+            } else {
+                span <= qCompact.length * 3 + 2
+            }
+            if (tightEnough) {
+                val penalty = (totalGaps * 8 + firstPos * 4 - wordStartHits * 3).coerceIn(0, 199)
+                return 300 + penalty
+            }
+        }
+    }
+
+    // Tier 4: typo tolerance (Damerau-Levenshtein) for queries >= 3 chars
+    if (qCompact.length >= 3) {
+        val fullMaxDist = if (qCompact.length >= 8) 2 else 1
+        val prefixMaxDist = 1
+        var bestDist = fullMaxDist + 1
+        var bestExtra = 0
+
+        fun consider(target: String, extraPenalty: Int) {
+            if (target.length < 3) return
+            val dFull = damerauLevenshtein(qCompact, target, fullMaxDist)
+            if (dFull <= fullMaxDist && (dFull < bestDist || (dFull == bestDist && extraPenalty < bestExtra))) {
+                bestDist = dFull
+                bestExtra = extraPenalty
+            }
+            // Also compare against target's prefix of length qCompact.length (±1) with strict 1-edit budget
+            if (target.length > qCompact.length) {
+                val prefixLen = qCompact.length.coerceAtMost(target.length)
+                val dPref = damerauLevenshtein(qCompact, target.substring(0, prefixLen), prefixMaxDist)
+                val prefPenalty = extraPenalty + 12
+                if (dPref <= prefixMaxDist && (dPref < bestDist || (dPref == bestDist && prefPenalty < bestExtra))) {
+                    bestDist = dPref
+                    bestExtra = prefPenalty
+                }
+                if (prefixLen + 1 <= target.length) {
+                    val dPrefLong = damerauLevenshtein(qCompact, target.substring(0, prefixLen + 1), prefixMaxDist)
+                    val prefLongPenalty = extraPenalty + 15
+                    if (dPrefLong <= prefixMaxDist && (dPrefLong < bestDist || (dPrefLong == bestDist && prefLongPenalty < bestExtra))) {
+                        bestDist = dPrefLong
+                        bestExtra = prefLongPenalty
+                    }
+                }
+            }
+        }
+
+        val lCompact = buildString(l.length) { for (ch in l) if (ch.isLetterOrDigit()) append(ch) }
+        consider(lCompact, 0)
+        for ((wIdx, w) in words.withIndex()) {
+            consider(w, wIdx.coerceAtMost(5) * 6)
+        }
+        if (bestDist <= fullMaxDist) {
+            return 500 + (bestDist - 1) * 70 + bestExtra.coerceAtMost(60)
+        }
+    }
+
+    return null
+}
+
+/** Filters and ranks [apps] by [query] using [fuzzyScore]: exact/prefix -> acronym/word-prefix -> substring -> subsequence -> typo. */
+internal fun filterApps(apps: List<App>, query: String): List<App> {
+    val q = query.trim()
     if (q.isEmpty()) return apps
-    val (prefix, contains) = apps.filter { it.label.lowercase().contains(q) }
-        .partition { it.label.lowercase().startsWith(q) }
-    return prefix.sortedBy { it.label.lowercase() } + contains.sortedBy { it.label.lowercase() }
+    return apps.mapNotNull { app -> fuzzyScore(app.label, q)?.let { score -> app to score } }
+        .sortedWith(compareBy<Pair<App, Int>>({ it.second }, { it.first.label.lowercase() }))
+        .map { it.first }
 }
 
 internal data class QuickSearchAction(
@@ -955,16 +1153,24 @@ internal val QUICK_SEARCH_ACTIONS = listOf(
         id = "settings",
         label = "Honeycomb Settings",
         icon = Symbols.settings,
-        keywords = listOf("honeycomb", "settings", "update", "updates", "setup", "home"),
+        keywords = listOf(
+            "honeycomb", "settings", "update", "updates", "setup", "home",
+            "grayscale", "greyscale", "monochrome", "contrast", "high contrast", "icons", "icon pack",
+        ),
     ),
 )
 
 internal fun matchQuickActions(query: String): List<QuickSearchAction> {
     val q = query.trim().lowercase()
     if (q.length < 2) return emptyList()
-    return QUICK_SEARCH_ACTIONS.filter { a ->
-        a.label.lowercase().contains(q) || a.keywords.any { it.startsWith(q) || it.contains(q) }
-    }
+    val scored = QUICK_SEARCH_ACTIONS.mapNotNull { a ->
+        val labelScore = fuzzyScore(a.label, q)
+        val bestKeyword = a.keywords.mapNotNull { kw -> fuzzyScore(kw, q) }.minOrNull()
+        val best = listOfNotNull(labelScore, bestKeyword).minOrNull()
+        best?.let { a to it }
+    }.sortedBy { it.second }
+    val hasDirectMatch = scored.any { it.second < 300 }
+    return (if (hasDirectMatch) scored.filter { it.second < 300 } else scored).map { it.first }
 }
 
 @Composable
@@ -1083,10 +1289,20 @@ fun AppListScreen(
                         query = query,
                         onQueryChange = { query = it },
                         onSubmit = {
-                            visible.firstOrNull()?.let { app ->
-                                val key = app.component.flattenToString()
+                            val topApp = visible.firstOrNull()
+                            if (topApp != null) {
+                                val key = topApp.component.flattenToString()
                                 query = ""
-                                if (pickFor != null) onPicked(key) else onOpen(app.component, null)
+                                if (pickFor != null) onPicked(key) else onOpen(topApp.component, null)
+                            } else {
+                                quickMatches.firstOrNull()?.let { action ->
+                                    query = ""
+                                    when (action.id) {
+                                        "block" -> onOpenBlock?.invoke()
+                                        "control" -> onOpenControl?.invoke()
+                                        "settings" -> onOpenSettings?.invoke()
+                                    }
+                                }
                             }
                         },
                         focusKey = searchFocusKey + pullSearchKey,
@@ -1284,9 +1500,19 @@ fun AppGridScreen(
             query = query,
             onQueryChange = { query = it },
             onSubmit = {
-                matches.firstOrNull()?.let { app ->
+                val topApp = matches.firstOrNull()
+                if (topApp != null) {
                     query = ""
-                    onOpen(app.component, null)
+                    onOpen(topApp.component, null)
+                } else {
+                    quickMatches.firstOrNull()?.let { action ->
+                        query = ""
+                        when (action.id) {
+                            "block" -> onOpenBlock?.invoke()
+                            "control" -> onOpenControl?.invoke()
+                            "settings" -> onOpenSettings?.invoke()
+                        }
+                    }
                 }
             },
             focusKey = searchFocusKey + pullSearchKey,

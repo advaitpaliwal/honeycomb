@@ -267,7 +267,7 @@ internal fun LiveCard(u: LiveUpdate, ms: Long) = Card("live-${u.pkg}", onTap = {
     val ctx = LocalContext.current
     val icon = remember(u.key) { runCatching { u.icon?.loadDrawable(ctx)?.toBitmap(48, 48)?.asImageBitmap() }.getOrNull() }
     val thumb = remember(u.key) { runCatching { u.largeIcon?.loadDrawable(ctx)?.toBitmap(96, 96)?.asImageBitmap() }.getOrNull() }
-    val accent = if (u.color != 0) Color(u.color).copy(alpha = 1f) else HoneycombColors.accent
+    val accent = if (u.color != 0 && !HoneycombColors.grayscale) Color(u.color).copy(alpha = 1f) else HoneycombColors.accent
     Column(Modifier.fillMaxSize().padding(Space.m).semantics(mergeDescendants = true) {}) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(StackTokens.appIcon).clip(Circle).background(accent).testTag("live-icon"), contentAlignment = Alignment.Center) {
@@ -281,7 +281,7 @@ internal fun LiveCard(u: LiveUpdate, ms: Long) = Card("live-${u.pkg}", onTap = {
             }
             thumb?.let {
                 Spacer(Modifier.width(Space.s))
-                Image(it, contentDescription = null, modifier = Modifier.size(34.dp).clip(Circle))
+                Image(it, contentDescription = null, modifier = Modifier.size(34.dp).clip(Circle), colorFilter = HoneycombColors.iconColorFilter)
             }
         }
         Spacer(Modifier.weight(1f))

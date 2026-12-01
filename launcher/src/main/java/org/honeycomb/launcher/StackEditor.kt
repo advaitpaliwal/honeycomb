@@ -74,7 +74,7 @@ fun StackEditor(widgets: List<Int>, onAdd: (AppWidgetProviderInfo) -> Unit, onCl
                             val realDensity = ctx.resources.displayMetrics.density
                             val curRows = Widgets.customRows(ctx, id) ?: defaultWidgetRows(info.targetCellHeight, info.minHeight, realDensity)
                             Row(name, Modifier.testTag("edit-widget-$id"), subtitle = "${appName(ctx, info.provider.packageName)} · ${curRows}x height",
-                                leading = icon?.let { { Image(it, null, Modifier.fillMaxSize()) } },
+                                leading = icon?.let { { Image(it, null, Modifier.fillMaxSize(), colorFilter = HoneycombColors.iconColorFilter) } },
                                 below = {
                                     CircleButton(Symbols.arrowUp, "Move $name up", { Widgets.move(ctx, id, -1) },
                                         size = ButtonSize.circleSmall, tint = HoneycombColors.button, enabled = widgets.first() != id)

@@ -119,8 +119,11 @@ internal fun is24(): Boolean = DateFormat.is24HourFormat(LocalContext.current)
 fun AnyFace(kind: FaceKind, ms: Long, style: FaceStyle = FaceStyle()) {
     // the face spans the whole window, centred on the frame, and keeps its own margins from the screen's edges
     val screen = LocalScreen.current
-    // the phone's wallpaper scheme, light or dark, unless the face editor picked a colour (Palettes.kt)
-    val p = FacePalette(style.scheme(HoneycombColors.scheme, HoneycombColors.dark))
+    // the phone's wallpaper scheme, light or dark, unless the face editor picked a colour (Palettes.kt) or grayscale is on
+    val p = FacePalette(
+        if (HoneycombColors.grayscale) HoneycombColors.scheme
+        else style.scheme(HoneycombColors.scheme, HoneycombColors.dark),
+    )
     Box(Modifier.fillMaxSize()) { Box(Modifier.align(Alignment.Center).requiredSize(screen.width.dp, screen.height.dp).testTag("face-${kind.name.lowercase()}")) {
         when (kind) {
             FaceKind.Stacked -> StackedFace(ms, p)

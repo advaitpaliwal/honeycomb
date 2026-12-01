@@ -1265,6 +1265,7 @@ class HoneycombSettingsActivity : ComponentActivity() {
                 }
 
                 var homeStart by remember { mutableStateOf(AppOrder.savedHomeStart(this@HoneycombSettingsActivity)) }
+                var grayscaleOn by remember { mutableStateOf(Native.isGrayscale(this@HoneycombSettingsActivity)) }
                 var quietOn by remember { mutableStateOf(Quiet.isOn(this@HoneycombSettingsActivity)) }
                 var quietMode by remember { mutableStateOf(Quiet.callMode(this@HoneycombSettingsActivity)) }
                 val quietRepeat = remember(quietMode) { Quiet.repeatCallers(this@HoneycombSettingsActivity) }
@@ -1298,7 +1299,7 @@ class HoneycombSettingsActivity : ComponentActivity() {
                             title = "Home screen",
                             valueText = "${homeStart.label} · ${homeStart.subtitle}",
                             index = 0,
-                            count = 7,
+                            count = 8,
                             glyph = Symbols.apps,
                             showChevron = false,
                             onClick = {
@@ -1316,10 +1317,27 @@ class HoneycombSettingsActivity : ComponentActivity() {
                             title = "Icons",
                             valueText = iconSummary,
                             index = 1,
-                            count = 7,
+                            count = 8,
                             glyph = Symbols.apps,
                             onClick = { showIconsPicker = true },
                             modifier = Modifier.testTag("settings-icons"),
+                        )
+                    }
+                    item(key = "grayscale-toggle") {
+                        CleanSwitchRow(
+                            title = "Grayscale",
+                            subtitle = if (grayscaleOn) "High-contrast monochrome · Apps stay in colour" else "Off · Follows your phone's colours",
+                            checked = grayscaleOn,
+                            onCheckedChange = { next ->
+                                grayscaleOn = next
+                                Native.setGrayscale(this@HoneycombSettingsActivity, next)
+                                AppCache.refresh()
+                                view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                            },
+                            index = 2,
+                            count = 8,
+                            glyph = Symbols.contrast,
+                            modifier = Modifier.testTag("settings-grayscale-toggle"),
                         )
                     }
                     item(key = "quiet-toggle") {
@@ -1333,8 +1351,8 @@ class HoneycombSettingsActivity : ComponentActivity() {
                                     view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                                 }
                             },
-                            index = 2,
-                            count = 7,
+                            index = 3,
+                            count = 8,
                             glyph = Symbols.moon,
                             modifier = Modifier.testTag("settings-quiet-toggle"),
                         )
@@ -1343,8 +1361,8 @@ class HoneycombSettingsActivity : ComponentActivity() {
                         NavSummaryRow(
                             title = "Quiet calls",
                             valueText = Quiet.summary(quietMode, quietRepeat),
-                            index = 3,
-                            count = 7,
+                            index = 4,
+                            count = 8,
                             glyph = Symbols.moon,
                             showChevron = false,
                             onClick = {
@@ -1362,8 +1380,8 @@ class HoneycombSettingsActivity : ComponentActivity() {
                         NavSummaryRow(
                             title = "Setup",
                             valueText = "Permissions & home app",
-                            index = 4,
-                            count = 7,
+                            index = 5,
+                            count = 8,
                             glyph = Symbols.apps,
                             onClick = { startActivity(setup) },
                             modifier = Modifier.testTag("settings-setup"),
@@ -1373,8 +1391,8 @@ class HoneycombSettingsActivity : ComponentActivity() {
                         NavSummaryRow(
                             title = "Block",
                             valueText = "Feeds, apps & websites",
-                            index = 5,
-                            count = 7,
+                            index = 6,
+                            count = 8,
                             glyph = Symbols.block,
                             onClick = { startActivity(Intent(this@HoneycombSettingsActivity, FeedsActivity::class.java)) },
                             modifier = Modifier.testTag("settings-feeds"),
@@ -1384,8 +1402,8 @@ class HoneycombSettingsActivity : ComponentActivity() {
                         NavSummaryRow(
                             title = updateTitle,
                             valueText = updateSubtitle,
-                            index = 6,
-                            count = 7,
+                            index = 7,
+                            count = 8,
                             glyph = Symbols.download,
                             accentActive = updateActive,
                             showChevron = false,
@@ -1566,6 +1584,7 @@ private fun IconChoiceRow(
                 bitmap = icon,
                 contentDescription = null,
                 modifier = Modifier.size(36.dp).clip(Circle),
+                colorFilter = HoneycombColors.iconColorFilter,
             )
         } else {
             Box(

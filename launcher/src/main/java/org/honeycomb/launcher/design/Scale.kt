@@ -218,9 +218,15 @@ fun HoneycombTheme(content: @Composable () -> Unit) {
     val ctx = LocalContext.current
     val dark = androidx.compose.foundation.isSystemInDarkTheme()
     val cfg = androidx.compose.ui.platform.LocalConfiguration.current
-    val scheme = remember(ctx, dark, cfg) { Native.scheme(dark, Native.wallpaper(ctx, dark)) }
+    val savedGrayscale = remember(ctx) { Native.isGrayscale(ctx) }
+    val grayscale = HoneycombColors.grayscaleOverride ?: savedGrayscale
+    val contrast = remember(ctx, cfg) { Native.contrast(ctx).toDouble() }
+    val scheme = remember(ctx, dark, cfg, grayscale, contrast) {
+        Native.scheme(dark, Native.wallpaper(ctx, dark), grayscale = grayscale, contrastLevel = contrast)
+    }
     HoneycombColors.scheme = scheme
     HoneycombColors.dark = dark
+    HoneycombColors.grayscale = grayscale
     val reduce = Motion.rememberReduceMotion()
     androidx.compose.material3.MaterialTheme(colorScheme = scheme, shapes = NativeShapes.material, typography = HoneycombType.material) {
         CompositionLocalProvider(LocalReduceMotion provides reduce, LocalThemed provides true, content = content)

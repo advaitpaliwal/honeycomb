@@ -193,7 +193,9 @@ private val time get() = HoneycombType.footnote.copy(color = HoneycombColors.sec
 /** The app's icon as the watch's disc. */
 @Composable
 private fun AppIcon(icon: ImageBitmap?, modifier: Modifier = Modifier) {
-    Box(modifier.size(NcSize.icon).clip(Circle)) { icon?.let { Image(it, null, Modifier.fillMaxSize()) } }
+    Box(modifier.size(NcSize.icon).clip(Circle)) {
+        icon?.let { Image(it, null, Modifier.fillMaxSize(), colorFilter = HoneycombColors.iconColorFilter) }
+    }
 }
 
 /** The watch's bell-slash mutes for an hour; Android's listener snoozes the notification that long. */

@@ -546,7 +546,7 @@ fun ActionMenu(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            androidx.compose.foundation.Image(icon, null, Modifier.size(26.dp))
+            androidx.compose.foundation.Image(icon, null, Modifier.size(26.dp), colorFilter = HoneycombColors.iconColorFilter)
             BasicText(title, style = titleStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(HoneycombColors.outline.copy(alpha = 0.16f)))
@@ -850,6 +850,7 @@ fun NowPlayingCard(
                             contentDescription = null,
                             contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
+                            colorFilter = HoneycombColors.iconColorFilter,
                         )
                     } else {
                         Glyph(Symbols.music, HoneycombColors.onTonal, 26.dp)
@@ -926,7 +927,7 @@ fun AppSearchRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        androidx.compose.foundation.Image(icon, null, Modifier.size(38.dp).clip(Circle))
+        androidx.compose.foundation.Image(icon, null, Modifier.size(38.dp), colorFilter = HoneycombColors.iconColorFilter)
         BasicText(label, style = labelStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -1342,7 +1343,7 @@ fun NavSummaryRow(
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         when {
-            appIcon != null -> androidx.compose.foundation.Image(appIcon, null, Modifier.size(34.dp).clip(Circle))
+            appIcon != null -> androidx.compose.foundation.Image(appIcon, null, Modifier.size(34.dp).clip(Circle), colorFilter = HoneycombColors.iconColorFilter)
             glyph != null -> Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
                 Glyph(glyph, if (accentActive) HoneycombColors.accent else HoneycombColors.label, 24.dp)
             }
@@ -1371,6 +1372,7 @@ fun NavSummaryRow(
                             .size(22.dp)
                             .clip(Circle)
                             .border(1.5.dp, HoneycombColors.platter, Circle),
+                        colorFilter = HoneycombColors.iconColorFilter,
                     )
                 }
             }
@@ -1511,7 +1513,7 @@ fun CleanSwitchRow(
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         when {
-            appIcon != null -> androidx.compose.foundation.Image(appIcon, null, Modifier.size(34.dp).clip(Circle))
+            appIcon != null -> androidx.compose.foundation.Image(appIcon, null, Modifier.size(34.dp).clip(Circle), colorFilter = HoneycombColors.iconColorFilter)
             glyph != null -> Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
                 Glyph(glyph, if (checked) HoneycombColors.accent else HoneycombColors.label, 24.dp)
             }
@@ -1794,6 +1796,7 @@ fun MindfulPauseCopy(
                 contentDescription = label,
                 modifier = Modifier.size(44.dp).clip(Circle),
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                colorFilter = HoneycombColors.iconColorFilter,
             )
             androidx.compose.foundation.layout.Spacer(Modifier.height(4.dp))
         }

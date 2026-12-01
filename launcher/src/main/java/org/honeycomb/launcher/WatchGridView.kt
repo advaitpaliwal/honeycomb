@@ -72,6 +72,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import org.honeycomb.launcher.design.ButtonSize
 import org.honeycomb.launcher.design.CapsuleButton
+import org.honeycomb.launcher.design.HoneycombColors
 import org.honeycomb.launcher.design.HoneycombTheme
 import org.honeycomb.launcher.design.JiggleDeleteBadge
 import org.honeycomb.launcher.design.Symbols
@@ -583,7 +584,7 @@ fun WatchGrid(
                                                 .semantics { contentDescription = labels.getOrNull(index).orEmpty() },
                                         ) {
                                             icons.getOrNull(index)?.let { bmp ->
-                                                Image(bmp, null, Modifier.fillMaxSize())
+                                                Image(bmp, null, Modifier.fillMaxSize(), colorFilter = HoneycombColors.iconColorFilter)
                                             }
                                         }
                                         if (badgeScale > 0.01f) {
