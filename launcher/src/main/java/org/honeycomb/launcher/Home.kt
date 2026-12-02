@@ -1159,7 +1159,6 @@ internal val QUICK_SEARCH_ACTIONS = listOf(
         keywords = listOf(
             "honeycomb", "settings", "update", "updates", "setup", "home",
             "grayscale", "greyscale", "monochrome", "contrast", "high contrast", "icons", "icon pack",
-            "wallpaper", "background", "sort", "order", "most used", "alphabetical", "grid",
         ),
     ),
 )

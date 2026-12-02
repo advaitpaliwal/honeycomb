@@ -23,41 +23,16 @@ class GridWallpaperAndLensTest {
     )
 
     @Test
-    fun mostUsedModeKeepsPinnedTopIconsWhileAutoSortingRemainderByHabit() {
+    fun gridOrderKeepsPinnedTopIconsWhileAutoSortingRemainderByHabit() {
         val habit = listOf("com.spotify.music", "com.google.android.apps.messaging", "com.google.android.apps.maps")
         val ordered = AppOrder.gridOrder(
-            mode = GridSortMode.MOST_USED,
             installed = installed,
             habitUsed = habit,
-            savedManual = emptyList(),
             topPins = listOf(wallet),
             hidden = setOf(chrome),
             label = { labels.getValue(it) },
         )
-        // Wallet stays pinned at index 0, remaining non-hidden apps follow habit then alphabetical, Chrome buried last
         assertEquals(listOf(wallet, spotify, messages, maps, camera, chrome), ordered)
-    }
-
-    @Test
-    fun alphabeticalAndManualModesOrderDeterministically() {
-        val alpha = AppOrder.gridOrder(
-            mode = GridSortMode.ALPHABETICAL,
-            installed = installed,
-            habitUsed = listOf("com.spotify.music"),
-            savedManual = emptyList(),
-            label = { labels.getValue(it) },
-        )
-        assertEquals(listOf(camera, chrome, maps, messages, spotify, wallet), alpha)
-
-        val custom = listOf(maps, wallet, camera, chrome, messages, spotify)
-        val manual = AppOrder.gridOrder(
-            mode = GridSortMode.MANUAL,
-            installed = installed,
-            habitUsed = listOf("com.spotify.music"),
-            savedManual = custom,
-            label = { labels.getValue(it) },
-        )
-        assertEquals(custom, manual)
     }
 
     @Test
@@ -75,7 +50,6 @@ class GridWallpaperAndLensTest {
 
     @Test
     fun watchOsOpticalLensKeepsTopCrownFullSizeAtRestAndTapersEdges() {
-        // At rest at top of grid (canScrollBackward = false): top row stays 1.0f!
         assertEquals(
             1f,
             honeycombLensScale(
@@ -89,7 +63,6 @@ class GridWallpaperAndLensTest {
             ),
             0.0001f,
         )
-        // Bottom edge tapers smoothly toward 0.78f
         val bottomEdge = honeycombLensScale(
             centerY = 795f,
             viewportStart = 0f,
@@ -101,7 +74,6 @@ class GridWallpaperAndLensTest {
         )
         assertTrue(bottomEdge in 0.78f..0.82f)
 
-        // Once scrolled down (canScrollBackward = true), top exit zone also tapers smoothly
         val topExit = honeycombLensScale(
             centerY = 10f,
             viewportStart = 0f,
@@ -115,12 +87,12 @@ class GridWallpaperAndLensTest {
     }
 
     @Test
-    fun wallpaperPassThroughToggleUpdatesScrimAndQuickSearchFindsWallpaperAndSort() {
-        HoneycombColors.showWallpaper = true
+    fun wallpaperPassThroughDefaultsOnAndDisablesInGrayscale() {
+        HoneycombColors.grayscaleOverride = false
+        assertTrue(HoneycombColors.showWallpaper)
         assertTrue(HoneycombColors.wallpaperGround.alpha in 0.2f..0.6f)
-        HoneycombColors.showWallpaper = false
-
-        assertTrue(matchQuickActions("wallpaper").any { it.id == "settings" })
-        assertTrue(matchQuickActions("grid").any { it.id == "settings" })
+        HoneycombColors.grayscaleOverride = true
+        assertEquals(false, HoneycombColors.showWallpaper)
+        HoneycombColors.grayscaleOverride = null
     }
 }

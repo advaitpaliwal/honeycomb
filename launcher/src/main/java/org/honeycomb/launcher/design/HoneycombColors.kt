@@ -32,7 +32,6 @@ import com.materialkolor.dynamicColorScheme
 object Native {
     private const val DISPLAY_PREFS = "display_mode"
     private const val KEY_GRAYSCALE = "grayscale"
-    private const val KEY_SHOW_WALLPAPER = "show_wallpaper"
 
     /** The icon's honey: the seed when the phone has no scheme of its own. */
     val SEED = Color(0xFFFF9F0A)
@@ -86,16 +85,6 @@ object Native {
         HoneycombColors.grayscale = on
     }
 
-    /** Whether the phone's system wallpaper should show through behind the launcher. */
-    fun isShowWallpaper(ctx: Context): Boolean =
-        ctx.getSharedPreferences(DISPLAY_PREFS, Context.MODE_PRIVATE).getBoolean(KEY_SHOW_WALLPAPER, false)
-
-    /** Persists system wallpaper pass-through and immediately updates active Compose state. */
-    fun setShowWallpaper(ctx: Context, on: Boolean) {
-        ctx.getSharedPreferences(DISPLAY_PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_SHOW_WALLPAPER, on).apply()
-        HoneycombColors.showWallpaper = on
-    }
-
     /** The phone's wallpaper scheme on Android 12 and later; null where the phone has none. */
     fun wallpaper(ctx: Context, dark: Boolean): ColorScheme? = when {
         Build.VERSION.SDK_INT < Build.VERSION_CODES.S -> null
@@ -135,10 +124,8 @@ object HoneycombColors {
         get() = grayscaleOverride == true
         internal set(value) { grayscaleOverride = value }
 
-    internal var showWallpaperOverride: Boolean? by mutableStateOf(null)
-    var showWallpaper: Boolean
-        get() = showWallpaperOverride == true
-        internal set(value) { showWallpaperOverride = value }
+    /** System wallpaper shines through by default in colour mode; Grayscale switches to pure monochrome ground. */
+    val showWallpaper: Boolean get() = !grayscale
 
     /** Desaturating colour filter for launcher app icons & artwork when [grayscale] is on; null in colour mode. */
     val iconColorFilter: ColorFilter? get() = if (grayscale) GRAYSCALE_ICON_FILTER else null
