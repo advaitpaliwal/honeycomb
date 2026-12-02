@@ -457,9 +457,12 @@ fun StatusLine(time: String?, battery: Int, quiet: Boolean, modifier: Modifier =
 @Composable
 fun Backdrop(modifier: Modifier = Modifier, sheet: Boolean = false, ground: Color = if (sheet) HoneycombColors.sheet else HoneycombColors.background, content: @Composable BoxScope.() -> Unit) {
     val screen = LocalScreen.current
-    BarsOver(ground)
+    val wallpaperPassThrough = !sheet && HoneycombColors.showWallpaper && ground == HoneycombColors.background
+    BarsOver(if (wallpaperPassThrough) HoneycombColors.wallpaperGround else ground)
     Box(modifier.fillMaxSize()) {
-        Box(Modifier.align(Alignment.Center).requiredSize(screen.width.dp, screen.height.dp).background(ground))
+        if (!wallpaperPassThrough) {
+            Box(Modifier.align(Alignment.Center).requiredSize(screen.width.dp, screen.height.dp).background(ground))
+        }
         content()
     }
 }

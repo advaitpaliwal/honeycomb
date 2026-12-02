@@ -32,6 +32,7 @@ import com.materialkolor.dynamicColorScheme
 object Native {
     private const val DISPLAY_PREFS = "display_mode"
     private const val KEY_GRAYSCALE = "grayscale"
+    private const val KEY_SHOW_WALLPAPER = "show_wallpaper"
 
     /** The icon's honey: the seed when the phone has no scheme of its own. */
     val SEED = Color(0xFFFF9F0A)
@@ -85,6 +86,16 @@ object Native {
         HoneycombColors.grayscale = on
     }
 
+    /** Whether the phone's system wallpaper should show through behind the launcher. */
+    fun isShowWallpaper(ctx: Context): Boolean =
+        ctx.getSharedPreferences(DISPLAY_PREFS, Context.MODE_PRIVATE).getBoolean(KEY_SHOW_WALLPAPER, false)
+
+    /** Persists system wallpaper pass-through and immediately updates active Compose state. */
+    fun setShowWallpaper(ctx: Context, on: Boolean) {
+        ctx.getSharedPreferences(DISPLAY_PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_SHOW_WALLPAPER, on).apply()
+        HoneycombColors.showWallpaper = on
+    }
+
     /** The phone's wallpaper scheme on Android 12 and later; null where the phone has none. */
     fun wallpaper(ctx: Context, dark: Boolean): ColorScheme? = when {
         Build.VERSION.SDK_INT < Build.VERSION_CODES.S -> null
@@ -124,11 +135,19 @@ object HoneycombColors {
         get() = grayscaleOverride == true
         internal set(value) { grayscaleOverride = value }
 
+    internal var showWallpaperOverride: Boolean? by mutableStateOf(null)
+    var showWallpaper: Boolean
+        get() = showWallpaperOverride == true
+        internal set(value) { showWallpaperOverride = value }
+
     /** Desaturating colour filter for launcher app icons & artwork when [grayscale] is on; null in colour mode. */
     val iconColorFilter: ColorFilter? get() = if (grayscale) GRAYSCALE_ICON_FILTER else null
 
     /** The ground under the grid, list and sheets ([Native.ground]). */
     val background: Color get() = Native.ground(scheme, dark)
+
+    /** Subtle legibility scrim over the live system wallpaper when [showWallpaper] is on. */
+    val wallpaperGround: Color get() = if (dark) scheme.scrim.copy(alpha = 0.36f) else scheme.surface.copy(alpha = 0.44f)
 
     /** The ground under a watch face: always black, as the faces are artwork drawn for it. */
     val faceGround: Color = Color.Black

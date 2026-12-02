@@ -144,7 +144,8 @@ internal fun DepthLayers(
         if (controller.progress == depth.ordinal.toFloat()) directFaceApps = skipFavourites
     }
     val direct = directFaceApps || skipFavourites
-    Box(Modifier.fillMaxSize().background(HoneycombColors.background)) {
+    val rootGround = if (HoneycombColors.showWallpaper) HoneycombColors.wallpaperGround else HoneycombColors.background
+    Box(Modifier.fillMaxSize().background(rootGround)) {
         val pRaw = controller.progress
         // Keep face(), favourites(), and apps() in a single stable composition slot so flipping direct
         // when the swipe-down Search spring settles never unmounts apps() or drops AppSearchBar focus/keyboard.

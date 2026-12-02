@@ -36,6 +36,7 @@ import kotlinx.coroutines.withContext
  */
 class LauncherActivity : ComponentActivity() {
     private var homeDepth by mutableStateOf(Depth.Face)
+    private var gridSort by mutableStateOf(GridSortMode.MOST_USED)
     private var space by mutableStateOf(Space(depth = Depth.Face))
 
     private var launched: ComponentName? = null
@@ -110,6 +111,7 @@ class LauncherActivity : ComponentActivity() {
         }
         AppCache.start(this)
         homeDepth = AppOrder.savedHomeStart(this).depth
+        gridSort = AppOrder.savedGridSort(this)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         launched = savedInstanceState?.let { androidx.core.os.BundleCompat.getParcelable(it, "launched", ComponentName::class.java) }
         if (savedInstanceState != null && launched != null) {
@@ -126,11 +128,16 @@ class LauncherActivity : ComponentActivity() {
         if (android.os.Build.VERSION.SDK_INT >= 29) {
             window.isNavigationBarContrastEnforced = false
         }
-        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(
-            org.honeycomb.launcher.design.Native.scheme(this).let {
-                org.honeycomb.launcher.design.Native.ground(it, org.honeycomb.launcher.design.Native.isDark(this))
-            }.toArgb(),
-        ))
+        if (org.honeycomb.launcher.design.Native.isShowWallpaper(this)) {
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0))
+        } else {
+            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(
+                org.honeycomb.launcher.design.Native.scheme(this).let {
+                    org.honeycomb.launcher.design.Native.ground(it, org.honeycomb.launcher.design.Native.isDark(this))
+                }.toArgb(),
+            ))
+        }
         Setup.firstRun(this)
         onBackPressedDispatcher.addCallback(object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = Unit
@@ -138,6 +145,20 @@ class LauncherActivity : ComponentActivity() {
         setContent {
             org.honeycomb.launcher.design.ProvideScale {
                 FrameSize {
+                    val showWallpaper = org.honeycomb.launcher.design.HoneycombColors.showWallpaper
+                    LaunchedEffect(showWallpaper) {
+                        if (showWallpaper) {
+                            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+                            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0))
+                        } else {
+                            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+                            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(
+                                org.honeycomb.launcher.design.Native.scheme(this@LauncherActivity).let {
+                                    org.honeycomb.launcher.design.Native.ground(it, org.honeycomb.launcher.design.Native.isDark(this@LauncherActivity))
+                                }.toArgb(),
+                            ))
+                        }
+                    }
                     LaunchedEffect(Unit) {
                         androidx.compose.runtime.snapshotFlow { org.honeycomb.launcher.design.BarsUnder.front }.collect { under ->
                             val ground = org.honeycomb.launcher.design.Native.let {
@@ -160,12 +181,13 @@ class LauncherActivity : ComponentActivity() {
                     var pins by remember { mutableStateOf(AppOrder.savedPins(this)) }
                     var hidden by remember { mutableStateOf(AppOrder.savedHidden(this)) }
                     var order by remember { mutableStateOf(AppOrder.savedList(this)) }
+                    var gridPins by remember { mutableStateOf(AppOrder.savedGridPins(this)) }
                     val labels = remember(all) { all.associate { it.component.flattenToString() to it.label } }
-                    val shownOrder = remember(order, keys) { AppOrder.list(order, keys) { labels[it].orEmpty() } }
                     // watchOS List View is strictly alphabetical (A -> Z, '#' last) so the right-edge A-Z scrubber maps 1:1.
                     val alphabeticalOrder = remember(all) { alphabeticalApps(all).map { it.component.flattenToString() } }
                     var grid by remember { mutableStateOf(AppOrder.savedGrid(this, tall())) }
                     var ranking by remember { mutableStateOf(ContextualRanking(emptyList(), emptyMap())) }
+                    var habitUsed by remember { mutableStateOf(emptyList<String>()) }
                     val resumeTick by FaceTick.resumes.collectAsState()
                     val notifTick by MediaListener.Defaults.posted.collectAsState()
                     LaunchedEffect(space.depth, space.stack, resumeTick, notifTick) {
@@ -173,7 +195,9 @@ class LauncherActivity : ComponentActivity() {
                             ranking = withContext(Dispatchers.IO) { contextualPackages(this@LauncherActivity) }
                         }
                     }
-                    val used = ranking.ordered
+                    LaunchedEffect(resumeTick) {
+                        habitUsed = withContext(Dispatchers.IO) { habitPackages(this@LauncherActivity) }
+                    }
                     val prevShownRef = remember { arrayOf(emptyList<String>()) }
                     val shownPins = remember(pins, keys, ranking, hidden) {
                         AppOrder.favouritesStable(pins, keys, ranking, prevShownRef[0], { labels[it].orEmpty() }, hidden)
@@ -196,26 +220,65 @@ class LauncherActivity : ComponentActivity() {
                     fun unpinSlot(slot: Int) {
                         pins = AppOrder.unpin(pins, slot); AppOrder.savePins(this@LauncherActivity, pins)
                     }
-                    val gridOrder = remember(order, keys, used, hidden, shownOrder) {
-                        if (order.isEmpty()) AppOrder.byUse(used, keys, hidden) { labels[it].orEmpty() }
-                        else shownOrder.filter { it !in hidden } + shownOrder.filter { it in hidden }
+                    val effectiveHabitUsed = if (habitUsed.isNotEmpty()) habitUsed else ranking.ordered
+                    val activeGridPins = remember(gridSort, gridPins, keys, hidden) {
+                        if (gridSort == GridSortMode.MOST_USED) gridPins.filter { it in keys && it !in hidden }.toSet() else emptySet()
+                    }
+                    val gridOrder = remember(gridSort, order, gridPins, keys, effectiveHabitUsed, hidden) {
+                        AppOrder.gridOrder(
+                            mode = gridSort,
+                            installed = keys,
+                            habitUsed = effectiveHabitUsed,
+                            savedManual = order,
+                            topPins = gridPins,
+                            hidden = hidden,
+                            label = { labels[it].orEmpty() },
+                        )
                     }
                     fun view(g: Boolean) { grid = g; AppOrder.saveGrid(this@LauncherActivity, g) }
                     fun moveToTop(key: String) {
                         if (key in hidden) { hidden = hidden - key; AppOrder.saveHidden(this@LauncherActivity, hidden) }
-                        order = listOf(key) + (gridOrder - key)
-                        AppOrder.saveList(this@LauncherActivity, order)
+                        if (gridSort == GridSortMode.MOST_USED) {
+                            gridPins = listOf(key) + (gridPins - key)
+                            AppOrder.saveGridPins(this@LauncherActivity, gridPins)
+                        } else {
+                            if (gridSort == GridSortMode.ALPHABETICAL) {
+                                gridSort = GridSortMode.MANUAL
+                                AppOrder.saveGridSort(this@LauncherActivity, GridSortMode.MANUAL)
+                            }
+                            order = listOf(key) + (gridOrder - key)
+                            AppOrder.saveList(this@LauncherActivity, order)
+                        }
+                    }
+                    fun unpinGridTop(key: String) {
+                        gridPins = gridPins - key
+                        AppOrder.saveGridPins(this@LauncherActivity, gridPins)
                     }
                     fun moveGridApp(from: Int, to: Int) {
                         val moved = AppOrder.move(gridOrder, from, to)
                         if (moved != gridOrder) {
-                            order = moved
-                            AppOrder.saveList(this@LauncherActivity, order)
+                            val crownLimit = activeGridPins.size.coerceAtLeast(6)
+                            if (gridSort == GridSortMode.MOST_USED && to <= crownLimit) {
+                                val pinCount = maxOf(activeGridPins.size, to + 1).coerceAtMost(moved.size)
+                                gridPins = moved.take(pinCount)
+                                AppOrder.saveGridPins(this@LauncherActivity, gridPins)
+                            } else {
+                                if (gridSort != GridSortMode.MANUAL) {
+                                    gridSort = GridSortMode.MANUAL
+                                    AppOrder.saveGridSort(this@LauncherActivity, GridSortMode.MANUAL)
+                                }
+                                order = moved
+                                AppOrder.saveList(this@LauncherActivity, order)
+                            }
                         }
                     }
                     fun dontRecommendGrid(key: String) {
                         hidden = hidden + key; AppOrder.saveHidden(this@LauncherActivity, hidden)
                         pins = AppOrder.unpinKey(pins, key); AppOrder.savePins(this@LauncherActivity, pins)
+                        if (key in gridPins) {
+                            gridPins = gridPins - key
+                            AppOrder.saveGridPins(this@LauncherActivity, gridPins)
+                        }
                         if (order.isNotEmpty()) {
                             order = order - key
                             AppOrder.saveList(this@LauncherActivity, order)
@@ -366,12 +429,14 @@ class LauncherActivity : ComponentActivity() {
                                         order = gridOrder,
                                         rowSteps = rowSteps,
                                         hidden = hidden,
+                                        pinnedTop = activeGridPins,
                                         editing = editing,
                                         scrollEnabled = appsScrollEnabled,
                                         active = s.depth == Depth.Apps,
                                         onEditing = { editing = it },
                                         onMove = ::moveGridApp,
                                         onMoveToTop = ::moveToTop,
+                                        onUnpinTop = ::unpinGridTop,
                                         onDontRecommend = ::dontRecommendGrid,
                                         onRecommend = ::recommend,
                                         onListView = { editing = false; view(false) },
@@ -486,6 +551,7 @@ class LauncherActivity : ComponentActivity() {
         FaceTick.resumes.value++
         if (!waitingForUnlock) {
             homeDepth = AppOrder.savedHomeStart(this).depth
+            gridSort = AppOrder.savedGridSort(this)
             runCatching { Widgets.host(this).startListening() }
             runCatching { Quiet.clearSetupDndOnce(this) }
             runCatching { Quiet.silenceNotificationBeepsOnce(this) }

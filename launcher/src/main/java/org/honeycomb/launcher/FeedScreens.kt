@@ -1285,6 +1285,8 @@ class HoneycombSettingsActivity : ComponentActivity() {
                 }
 
                 var homeStart by remember { mutableStateOf(AppOrder.savedHomeStart(this@HoneycombSettingsActivity)) }
+                var gridSort by remember { mutableStateOf(AppOrder.savedGridSort(this@HoneycombSettingsActivity)) }
+                var wallpaperOn by remember { mutableStateOf(Native.isShowWallpaper(this@HoneycombSettingsActivity)) }
                 var grayscaleOn by remember { mutableStateOf(Native.isGrayscale(this@HoneycombSettingsActivity)) }
                 var quietOn by remember { mutableStateOf(Quiet.isOn(this@HoneycombSettingsActivity)) }
                 var quietMode by remember { mutableStateOf(Quiet.callMode(this@HoneycombSettingsActivity)) }
@@ -1319,7 +1321,7 @@ class HoneycombSettingsActivity : ComponentActivity() {
                             title = "Home screen",
                             valueText = "${homeStart.label} · ${homeStart.subtitle}",
                             index = 0,
-                            count = 8,
+                            count = 10,
                             glyph = Symbols.apps,
                             showChevron = false,
                             onClick = {
@@ -1332,12 +1334,46 @@ class HoneycombSettingsActivity : ComponentActivity() {
                             modifier = Modifier.testTag("settings-home-start"),
                         )
                     }
+                    item(key = "grid-sort") {
+                        NavSummaryRow(
+                            title = "Grid order",
+                            valueText = "${gridSort.label} · ${gridSort.subtitle}",
+                            index = 1,
+                            count = 10,
+                            glyph = Symbols.sort,
+                            showChevron = false,
+                            onClick = {
+                                val modes = GridSortMode.entries
+                                val next = modes[(modes.indexOf(gridSort) + 1) % modes.size]
+                                gridSort = next
+                                AppOrder.saveGridSort(this@HoneycombSettingsActivity, next)
+                                view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                            },
+                            modifier = Modifier.testTag("settings-grid-sort"),
+                        )
+                    }
+                    item(key = "wallpaper-toggle") {
+                        CleanSwitchRow(
+                            title = "Show wallpaper",
+                            subtitle = if (wallpaperOn) "Showing system wallpaper behind launcher" else "Off · Solid watch background",
+                            checked = wallpaperOn,
+                            onCheckedChange = { next ->
+                                wallpaperOn = next
+                                Native.setShowWallpaper(this@HoneycombSettingsActivity, next)
+                                view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                            },
+                            index = 2,
+                            count = 10,
+                            glyph = Symbols.wallpaper,
+                            modifier = Modifier.testTag("settings-wallpaper-toggle"),
+                        )
+                    }
                     item(key = "icons") {
                         NavSummaryRow(
                             title = "Icons",
                             valueText = iconSummary,
-                            index = 1,
-                            count = 8,
+                            index = 3,
+                            count = 10,
                             glyph = Symbols.apps,
                             onClick = { showIconsPicker = true },
                             modifier = Modifier.testTag("settings-icons"),
@@ -1354,8 +1390,8 @@ class HoneycombSettingsActivity : ComponentActivity() {
                                 AppCache.refresh()
                                 view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                             },
-                            index = 2,
-                            count = 8,
+                            index = 4,
+                            count = 10,
                             glyph = Symbols.contrast,
                             modifier = Modifier.testTag("settings-grayscale-toggle"),
                         )
@@ -1371,8 +1407,8 @@ class HoneycombSettingsActivity : ComponentActivity() {
                                     view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                                 }
                             },
-                            index = 3,
-                            count = 8,
+                            index = 5,
+                            count = 10,
                             glyph = Symbols.moon,
                             modifier = Modifier.testTag("settings-quiet-toggle"),
                         )
@@ -1381,8 +1417,8 @@ class HoneycombSettingsActivity : ComponentActivity() {
                         NavSummaryRow(
                             title = "Quiet calls",
                             valueText = Quiet.summary(quietMode, quietRepeat),
-                            index = 4,
-                            count = 8,
+                            index = 6,
+                            count = 10,
                             glyph = Symbols.moon,
                             showChevron = false,
                             onClick = {
@@ -1400,8 +1436,8 @@ class HoneycombSettingsActivity : ComponentActivity() {
                         NavSummaryRow(
                             title = "Setup",
                             valueText = "Permissions & home app",
-                            index = 5,
-                            count = 8,
+                            index = 7,
+                            count = 10,
                             glyph = Symbols.apps,
                             onClick = { startActivity(setup) },
                             modifier = Modifier.testTag("settings-setup"),
@@ -1411,8 +1447,8 @@ class HoneycombSettingsActivity : ComponentActivity() {
                         NavSummaryRow(
                             title = "Block",
                             valueText = "Feeds, apps & websites",
-                            index = 6,
-                            count = 8,
+                            index = 8,
+                            count = 10,
                             glyph = Symbols.block,
                             onClick = { startActivity(Intent(this@HoneycombSettingsActivity, FeedsActivity::class.java)) },
                             modifier = Modifier.testTag("settings-feeds"),
@@ -1422,8 +1458,8 @@ class HoneycombSettingsActivity : ComponentActivity() {
                         NavSummaryRow(
                             title = updateTitle,
                             valueText = updateSubtitle,
-                            index = 7,
-                            count = 8,
+                            index = 9,
+                            count = 10,
                             glyph = Symbols.download,
                             accentActive = updateActive,
                             showChevron = false,

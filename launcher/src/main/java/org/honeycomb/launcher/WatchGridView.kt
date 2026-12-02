@@ -139,6 +139,34 @@ internal fun honeycombCells(keys: List<String>): List<HoneycombCell> {
     return out
 }
 
+/**
+ * watchOS 10+ optical scroll lens: icons in the main focal band stay at full 1.0x scale (including the top 3+4 crown
+ * at rest when [canScrollBackward] is false), while rows rolling off the bottom edge or scrolling up under the search
+ * bar smoothly taper via Hermite smoothstep down to 0.78x.
+ */
+internal fun honeycombLensScale(
+    centerY: Float,
+    viewportStart: Float,
+    viewportEnd: Float,
+    topZonePx: Float,
+    bottomZonePx: Float,
+    canScrollBackward: Boolean,
+    canScrollForward: Boolean,
+): Float {
+    val height = viewportEnd - viewportStart
+    if (height <= 1f) return 1f
+    val relY = centerY - viewportStart
+    if (canScrollBackward && topZonePx > 1f && relY < topZonePx) {
+        val t = (relY / topZonePx).coerceIn(0f, 1f)
+        return 0.78f + 0.22f * (t * t * (3f - 2f * t))
+    }
+    if (canScrollForward && bottomZonePx > 1f && relY > height - bottomZonePx) {
+        val t = ((height - relY) / bottomZonePx).coerceIn(0f, 1f)
+        return 0.78f + 0.22f * (t * t * (3f - 2f * t))
+    }
+    return 1f
+}
+
 /** Organic Apple SpringBoard-style per-icon jiggle state (rotation + subtle counter-phased micro-float). */
 internal data class JiggleState(
     val rotationZ: Float = 0f,
@@ -546,8 +574,31 @@ fun WatchGrid(
                                         modifier = Modifier
                                             .size(ICON_D.dp)
                                             .graphicsLayer {
-                                                scaleX = scale
-                                                scaleY = scale
+                                                val lens = if (editing || anyDragging || reduceMotion || isDragging) 1f else {
+                                                    val info = gridState.layoutInfo
+                                                    val itemInfo = info.visibleItemsInfo.firstOrNull { it.key == appKey }
+                                                    if (itemInfo == null) 1f else {
+                                                        val cy = itemInfo.offset.y + itemInfo.size.height * 0.5f
+                                                        val headerBottom = info.visibleItemsInfo
+                                                            .firstOrNull { it.key == "header" }
+                                                            ?.let { (it.offset.y + it.size.height).coerceAtLeast(info.viewportStartOffset) }
+                                                            ?: info.viewportStartOffset
+                                                        honeycombLensScale(
+                                                            centerY = cy,
+                                                            viewportStart = headerBottom.toFloat(),
+                                                            viewportEnd = info.viewportEndOffset.toFloat(),
+                                                            topZonePx = ICON_D * px * 1.10f,
+                                                            bottomZonePx = ICON_D * px * 1.35f,
+                                                            canScrollBackward = gridState.canScrollBackward,
+                                                            canScrollForward = gridState.canScrollForward,
+                                                        )
+                                                    }
+                                                }
+                                                scaleX = scale * lens
+                                                scaleY = scale * lens
+                                                if (lens < 0.999f) {
+                                                    alpha = 0.66f + 0.34f * ((lens - 0.78f) / 0.22f).coerceIn(0f, 1f)
+                                                }
                                                 rotationZ = jiggle.rotationZ
                                                 translationX = jiggle.offsetX * px
                                                 translationY = jiggle.offsetY * px

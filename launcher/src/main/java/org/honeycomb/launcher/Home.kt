@@ -522,7 +522,9 @@ fun FavouritesScreen(
     Backdrop(Modifier.testTag("favourites").semantics {
         customActions = listOf(CustomAccessibilityAction("All apps") { onAllApps(); true })
     }) {
-        BlurredFace(opacity = 0.98f)
+        if (!HoneycombColors.showWallpaper) {
+            BlurredFace(opacity = 0.98f)
+        }
         Box(Modifier.fillMaxSize().pointerInput(editing, menuSlot, removeSlot) {
             detectTapGestures {
                 when {
@@ -1157,6 +1159,7 @@ internal val QUICK_SEARCH_ACTIONS = listOf(
         keywords = listOf(
             "honeycomb", "settings", "update", "updates", "setup", "home",
             "grayscale", "greyscale", "monochrome", "contrast", "high contrast", "icons", "icon pack",
+            "wallpaper", "background", "sort", "order", "most used", "alphabetical", "grid",
         ),
     ),
 )
@@ -1467,12 +1470,14 @@ fun AppGridScreen(
     order: List<String>,
     rowSteps: Flow<Int>,
     hidden: Set<String> = emptySet(),
+    pinnedTop: Set<String> = emptySet(),
     editing: Boolean = false,
     scrollEnabled: Boolean = true,
     active: Boolean = true,
     onEditing: (Boolean) -> Unit = {},
     onMove: (from: Int, to: Int) -> Unit = { _, _ -> },
     onMoveToTop: (String) -> Unit = {},
+    onUnpinTop: (String) -> Unit = {},
     onDontRecommend: (String) -> Unit = {},
     onRecommend: (String) -> Unit = {},
     onListView: () -> Unit,
@@ -1604,11 +1609,17 @@ fun AppGridScreen(
         menuApp?.let { app ->
             val key = app.component.flattenToString()
             val isHidden = key in hidden
+            val isPinnedTop = key in pinnedTop
             val uninstallable = canUninstallApp(ctx, app.component.packageName)
             val actions = buildList {
                 add(MenuAction("Move to top", Symbols.arrowUp, "menu-move-top") {
                     menuApp = null; onEditing(false); onMoveToTop(key)
                 })
+                if (isPinnedTop) {
+                    add(MenuAction("Unpin from top", Symbols.back, "menu-unpin-top") {
+                        menuApp = null; onEditing(false); onUnpinTop(key)
+                    })
+                }
                 add(MenuAction(if (editing) "Done rearranging" else "Rearrange grid", Symbols.apps, "menu-rearrange-grid") {
                     menuApp = null; onEditing(!editing)
                 })

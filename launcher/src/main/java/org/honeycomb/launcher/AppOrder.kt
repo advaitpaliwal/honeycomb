@@ -10,6 +10,13 @@ enum class HomeStartMode(val label: String, val subtitle: String, val depth: Dep
     FACE("Watch Face", "Minimal watch-first screen", Depth.Face),
 }
 
+/** How the full 3-4-3-4 Honeycomb Grid orders installed apps. */
+enum class GridSortMode(val label: String, val subtitle: String) {
+    MOST_USED("Most used", "Top apps float to top · Pinned stay put"),
+    ALPHABETICAL("Alphabetical", "A to Z across the grid"),
+    MANUAL("Manual", "Keep exact dragged positions"),
+}
+
 /**
  * The owner's own order for the favourites grid and the all-apps list, kept in SharedPreferences as flattened
  * component names, so it survives restarts. The pure functions below take and return keys only and are unit tested.
@@ -24,6 +31,8 @@ object AppOrder {
     private const val KEY_GRID = "grid"
     private const val KEY_HIDDEN = "hidden_favourites"
     private const val KEY_HOME_START = "home_start_mode"
+    private const val KEY_GRID_SORT = "grid_sort_mode"
+    private const val KEY_GRID_PINS = "grid_top_pins"
 
     /**
      * The dynamic grid's apps: exactly [FAVOURITES] keys (fewer only when fewer apps are installed), slot 0 the centre,
@@ -210,6 +219,45 @@ object AppOrder {
             buried.sortedBy { label(it).lowercase() }
     }
 
+    /**
+     * Resolves the full Honeycomb Grid's app order for [mode]:
+     *  - [GridSortMode.MOST_USED]: explicit [topPins] stay anchored at the very top in order while all remaining apps
+     *    sort automatically by steady multi-day [habitUsed] frequency (fixing the trap where dragging 1 icon froze auto-sort).
+     *  - [GridSortMode.ALPHABETICAL]: A -> Z across the grid ('#' symbols/digits last), hidden apps at the end.
+     *  - [GridSortMode.MANUAL]: exact user-dragged [savedManual] order (seeded from [byUse] when empty).
+     */
+    fun gridOrder(
+        mode: GridSortMode,
+        installed: List<String>,
+        habitUsed: List<String>,
+        savedManual: List<String>,
+        topPins: List<String> = emptyList(),
+        hidden: Set<String> = emptySet(),
+        label: (String) -> String,
+    ): List<String> = when (mode) {
+        GridSortMode.MOST_USED -> {
+            val have = installed.toSet()
+            val pinned = topPins.filter { it in have && it !in hidden }.distinct()
+            val pinnedSet = pinned.toSet()
+            val remaining = installed.filter { it !in pinnedSet }
+            pinned + byUse(habitUsed, remaining, hidden, label)
+        }
+        GridSortMode.ALPHABETICAL -> {
+            val (buried, shown) = installed.distinct().partition { it in hidden }
+            val alpha = compareBy<String>(
+                { label(it).trim().firstOrNull()?.uppercaseChar()?.let { ch -> ch !in 'A'..'Z' } ?: true },
+                { label(it).trim().lowercase() },
+                { it },
+            )
+            shown.sortedWith(alpha) + buried.sortedWith(alpha)
+        }
+        GridSortMode.MANUAL -> {
+            val seed = savedManual.ifEmpty { byUse(habitUsed, installed, hidden, label) }
+            val manual = list(seed, installed, label)
+            manual.filter { it !in hidden } + manual.filter { it in hidden }
+        }
+    }
+
     fun pkgOf(key: String) = key.substringBefore('/')
 
     /** Copies every saved value from [old] into [new]; returns false when [old] holds nothing. */
@@ -261,5 +309,19 @@ object AppOrder {
             ?: HomeStartMode.FACE
     fun saveHomeStart(ctx: Context, mode: HomeStartMode) =
         prefs(ctx).edit().putString(KEY_HOME_START, mode.name).commit()
+    /** How the Honeycomb Grid orders apps: Most used (default), Alphabetical, or Manual. */
+    fun savedGridSort(ctx: Context): GridSortMode {
+        val stored = prefs(ctx).getString(KEY_GRID_SORT, null)
+            ?.let { name -> GridSortMode.entries.firstOrNull { it.name == name } }
+        if (stored != null) return stored
+        // Preserve custom manual layouts from earlier versions if the user had already rearranged the full list
+        return if (savedList(ctx).isNotEmpty()) GridSortMode.MANUAL else GridSortMode.MOST_USED
+    }
+    fun saveGridSort(ctx: Context, mode: GridSortMode) =
+        prefs(ctx).edit().putString(KEY_GRID_SORT, mode.name).commit()
+    /** Apps explicitly pinned to the top of the Honeycomb Grid while in [GridSortMode.MOST_USED]. */
+    fun savedGridPins(ctx: Context): List<String> = read(ctx, KEY_GRID_PINS)
+    fun saveGridPins(ctx: Context, pins: List<String>) =
+        prefs(ctx).edit().putString(KEY_GRID_PINS, pins.distinct().joinToString("\n")).commit()
     fun clear(ctx: Context) = prefs(ctx).edit().clear().commit()
 }

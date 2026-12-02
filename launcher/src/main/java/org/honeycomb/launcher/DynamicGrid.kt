@@ -1738,3 +1738,54 @@ fun contextualPackages(ctx: Context): ContextualRanking {
 
 /** Packages ranked most relevant right now (backwards-compatible entry point). */
 fun usedPackages(ctx: Context): List<String> = contextualPackages(ctx).ordered
+
+/**
+ * Ranks packages strictly by steady multi-day launch & dwell habit (72-hour half-life + cumulative launch counts),
+ * ignoring transient notification spikes, Wi-Fi transitions, and 18-minute session bursts so the full 3-4-3-4
+ * Honeycomb Grid keeps calm spatial muscle memory while floating everyday staples to the top crown.
+ */
+internal fun rankHabitPackages(
+    events: List<LaunchEvent>,
+    fallbackCounts: Map<String, Int>,
+    nowMs: Long,
+    selfPkg: String,
+): List<String> {
+    val scores = HashMap<String, Double>()
+    val decayRate = ln(2.0) / SLOW_HABIT_HALF_LIFE_MS
+    for (ev in events) {
+        val pkg = ev.pkg
+        if (pkg.isEmpty() || pkg == selfPkg) continue
+        val ageMs = (nowMs - ev.timestampMs).coerceAtLeast(0L).toDouble()
+        val dwellWeight = when {
+            ev.dwellMs < 5_000L -> 0.35
+            ev.dwellMs < 20_000L -> 0.75
+            else -> 1.0
+        }
+        scores[pkg] = (scores[pkg] ?: 0.0) + dwellWeight * exp(-decayRate * ageMs)
+    }
+    for ((pkg, count) in fallbackCounts) {
+        if (pkg.isEmpty() || pkg == selfPkg || count <= 0) continue
+        scores[pkg] = (scores[pkg] ?: 0.0) + count * 0.35
+    }
+    return scores.entries
+        .filter { it.value > 0.05 }
+        .sortedWith(
+            compareBy<Map.Entry<String, Double>>(
+                { -(kotlin.math.floor(it.value * 2.0) / 2.0) },
+                { -it.value },
+                { it.key },
+            ),
+        )
+        .map { it.key }
+}
+
+/** Steady multi-day habit ranking for the full Honeycomb Grid (free of real-time notification/network jitter). */
+fun habitPackages(ctx: Context): List<String> {
+    val now = System.currentTimeMillis()
+    val (usage, _) = readUsageSnapshot(ctx, now)
+    val events = if (!usage.isNullOrEmpty()) usage else readLocalHistory(ctx)
+    val fallback = ctx.getSharedPreferences(COUNTS, Context.MODE_PRIVATE).all
+        .mapNotNull { (k, v) -> (v as? Int)?.let { k to it } }
+        .toMap()
+    return rankHabitPackages(events, fallback, now, ctx.packageName)
+}
