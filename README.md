@@ -7,7 +7,9 @@
 
 # Honeycomb
 
-**A watch-style home screen for your Android phone.**
+**An AI-native, watch-style OS for Android phones.**
+
+[Download the Android launcher](#download) · [Meet the assistant](#meet-the-assistant) · [Roadmap](ROADMAP.md)
 
 [![Latest release](https://img.shields.io/github/v/release/advaitpaliwal/honeycomb?label=release&color=FF9F0A)](https://github.com/advaitpaliwal/honeycomb/releases/latest)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
@@ -27,21 +29,23 @@
 
 </div>
 
-## What is Honeycomb?
+## What you can install today
 
-Honeycomb is a home screen for Android phones. It is the first thing you see when you unlock your phone.
+Honeycomb starts with a watch face. Tap for seven apps picked for the moment. Swipe up to see how much time is left on your timer, change the song, or check a widget in the Smart Stack.
 
-It works like an Apple Watch. A big watch face fills the screen. Tap it and your seven most used apps pop up in a little cluster. Swipe up and you see what is happening right now, like a running timer or the song that is playing.
+**The public release is an Android launcher.** It replaces your home screen, not Android. Keep your apps and switch back whenever you like. No root or account required.
 
-Your phone stays the same underneath. Your apps, your messages and your bank app all keep working. You can switch back to your old home screen any time.
+## Meet the assistant
+
+Imagine saying, “Make me a packing list for the weekend and pin it to my Smart Stack.” The next time you swipe up, you can check things off right there on the home screen.
+
+That’s the idea behind **Honeycomb’s AI assistant**. The **unreleased prototype** explores turning voice or text requests into small, interactive tools. The assistant isn’t in the launcher download or this source tree. Bringing the assistant into the operating system itself is a [longer-term goal](ROADMAP.md).
 
 ## Why I made this
 
-I hate how much of my attention my phone takes up. Every time I unlock it, I get pulled into feeds, badges, and apps I never meant to open.
+I kept unlocking my phone to do one thing and getting pulled into a feed. On my watch, I could glance at a timer, skip a song, and get on with my day. I wanted that same simplicity on a phone, with all my apps still a tap away.
 
-When I started paying attention to my Apple Watch, I noticed how intentionally minimal watchOS is — you glance at the face, see what matters right now, open the few tools you actually need, and put it away. I wanted that exact calm, focused experience on a bigger screen, without giving up a real smartphone. Honeycomb brings it to Android.
-
-## How it works
+## Using the launcher
 
 | Do this | And you get |
 | --- | --- |
@@ -57,6 +61,10 @@ When I started paying attention to my Apple Watch, I noticed how intentionally m
 | Search `"block"`, `"brightness"`, or `"settings"` | Jump straight to Block, Control Centre, or Honeycomb Settings |
 
 There are six faces to pick from: Stacked, Info, Split, Hour, Classic and Plain. Colours, text size and dark mode follow your phone's own settings.
+
+### How Honeycomb picks your apps
+
+The launcher learns from the apps you open and when you open them. It also considers signals like headphones connecting, music playing, or an upcoming alarm. Ranking happens on your phone. Without usage access, Honeycomb counts the apps you open from the launcher.
 
 ### Built-in Block (Feeds & Websites, 100% on-device)
 
@@ -98,24 +106,14 @@ Honeycomb includes a built-in **Block** app right in your app grid (and in Contr
 <img src="docs/images/restricted-settings.png" width="760" alt="Step-by-step guide: Open Honeycomb App info, tap the 3-dot menu, and tap Allow restricted settings">
 </div>
 
-### On-Device OS Intelligence (Dynamic Grid & Smart Stack)
-
-Honeycomb includes a zero-hardcoding, 100% on-device OS recommendation engine that learns which apps and Smart Stack widgets you need in the exact moment — with **zero GPS, zero cloud servers, and zero telemetry**:
-- **Unsupervised Wi-Fi dwell place inference:** Automatically distinguishes Home (overnight + charging dwell), Work (weekday daytime dwell), regular spots, transient Wi-Fi, and Away (cellular) purely from anonymized network fingerprints and stay duration.
-- **OS-level moment & transition signals:** Detects 15-minute hardware/place transitions (just plugged in headphones, just connected Bluetooth audio device fingerprint, wireless vs USB charger, just arrived/left Wi-Fi, just unlocked phone), screen brightness (dark room vs outdoors), upcoming alarm, Quiet mode, active media, and time/day/date cycles.
-- **Notification importance & ignored-chat suppression:** Uses Android's `NotificationListenerService.RankingMap` (importance, priority conversations, on-device user sentiment, direct replies, and unread `MessagingStyle` counts) paired with learned open-vs-ignore utility and skip-fatigue — urgent human conversations rise immediately while promos or noisy chats you routinely ignore stay out of your way.
-- **Real-time online learning & controlled exploration:** Combines dwell-weighted session bursts, multi-app workflow sequences, FTRL-Proximal adaptive online learning with pairwise AUC-PA updates, and subtle Thompson/UCB contextual bandit exploration in an outer slot to test under-explored apps and learn from your reactions without disturbing your top slots.
-
 ### Updates with Obtainium
 If you prefer managing sideloaded apps with [Obtainium](https://github.com/ImranR98/Obtainium), add `https://github.com/advaitpaliwal/honeycomb` to track releases there too.
 
 **To go back,** open Settings › Apps › Default apps › Home app, pick your old home screen, then uninstall Honeycomb.
 
-No root, no bootloader unlock and no account. Honeycomb only uses Android's normal home app role.
+## Launcher privacy & permissions
 
-## Privacy & Permissions
-
-Honeycomb is open source under Apache 2.0 with **no accounts, no tracking, and no ads**. It only goes online to check GitHub Releases for app updates, and normal Android backup keeps your watch face, layout, and Block rules if you switch phones. Every permission below is optional except the home app role.
+The released launcher needs no account and has no ads. It uses GitHub Releases to check for and download updates. You can skip optional permissions during setup.
 
 | Permission | Why |
 | --- | --- |
@@ -142,10 +140,10 @@ No. **Honeycomb Block** runs locally using Android's Accessibility service when 
 Android 13+ automatically restricts Notification and Accessibility toggles for apps installed outside Google Play. Tapping **App info › ⋮ › Allow restricted settings** once unlocks them.
 
 **What happens to my existing apps, banking apps, and widgets?**
-Nothing changes underneath. Honeycomb is just a normal Android home app — your banking apps, Google Wallet, RCS, and widgets all work normally.
+Your apps and their data stay on your phone. You can add Android widgets to the Smart Stack.
 
 **Will this come to Google Play or F-Droid?**
-Yes, both are on the roadmap. Until then, GitHub Releases (or [Obtainium](https://github.com/ImranR98/Obtainium)) is the easiest way to install and update.
+Google Play is on the [roadmap](ROADMAP.md). For now, use GitHub Releases or [Obtainium](https://github.com/ImranR98/Obtainium).
 
 **How do I switch back to my old home screen?**
 Open **Settings › Apps › Default apps › Home app**, pick your previous launcher, and uninstall Honeycomb.
